@@ -22,6 +22,8 @@ targets:
       - path: WeixingReader/Resources/Assets.xcassets
       - path: WeixingReader/Resources/Books
         type: folder
+      - path: WeixingReader/Resources/Fonts
+        type: folder
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.weixing.reader

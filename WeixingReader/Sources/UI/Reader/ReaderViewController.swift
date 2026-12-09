@@ -726,8 +726,9 @@ final class ReaderViewController: UIViewController {
     @objc private func handleFontTap() {
         setBarsVisible(false)
         dismissOverlays()
-        let panelHeight: CGFloat = 260 + view.safeAreaInsets.bottom
-        let panel = ReaderFontPanel(settings: settings, theme: currentTheme)
+        // 微信读书风格面板：亮度条 + 颜色 + 背景 + 字号 + 字体 + 底部工具行
+        let panelHeight: CGFloat = 330 + view.safeAreaInsets.bottom
+        let panel = ReaderFontPanel(settings: settings)
         panel.frame = CGRect(x: 0, y: view.bounds.height, width: view.bounds.width, height: panelHeight)
         panel.onClose = { [weak self] in self?.dismissOverlays() }
         panel.onSettingsChanged = { [weak self] newSettings in
@@ -831,11 +832,10 @@ final class ReaderViewController: UIViewController {
     private func startSpeaking(chapterIndex: Int, from offset: Int) {
         guard chapterIndex >= 0, chapterIndex < chapters.count else { return }
         activateAudioSession()
-        let voice = TTSPlayer.resolveVoice(preference: settings.speechVoice)
         tts.speak(chapterText: chapters[chapterIndex].text,
                   from: offset,
                   rate: settings.speechRate,
-                  voiceIdentifier: voice?.identifier)
+                  voiceID: settings.speechVoice)
     }
 
     /// 听书面板：语速 / 音色

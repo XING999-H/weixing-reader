@@ -1,13 +1,40 @@
 import AVFoundation
 
-/// 中文语音包（对齐微信读书「听书」的音色选项）
-struct ChineseVoice {
-    let identifier: String
-    let name: String
-    let gender: String   // "female" / "male"
-    let quality: String  // "premium" / "enhanced" / "standard"
+/// 微信读书听书音色（AI 男声/女声，2025A/B 两档音高变体）
+struct WeReadVoice {
+    let id: String
+    let displayName: String
+    /// 系统语音优先级：越靠前越优先尝试
+    let systemVoiceHints: [String]
+    let pitch: Float
+    let rateFactor: Float
 
-    var isPremium: Bool { quality == "premium" || quality == "enhanced" }
+    static let all: [WeReadVoice] = [
+        WeReadVoice(id: "ai_female_2025a",
+                    displayName: "AI女声 2025A",
+                    systemVoiceHints: ["Ting-Ting", "Tingting", "Li-mu", "Yu-shu", "Mei-Jia", "Sin-Ji"],
+                    pitch: 1.08,
+                    rateFactor: 1.00),
+        WeReadVoice(id: "ai_female_2025b",
+                    displayName: "AI女声 2025B",
+                    systemVoiceHints: ["Ting-Ting", "Tingting", "Yu-shu", "Mei-Jia", "Sin-Ji"],
+                    pitch: 0.98,
+                    rateFactor: 0.95),
+        WeReadVoice(id: "ai_male_2025a",
+                    displayName: "AI男生 2025A",
+                    systemVoiceHints: ["Li-mu", "Yu-shu", "Ting-Ting", "Sin-Ji"],
+                    pitch: 0.92,
+                    rateFactor: 1.00),
+        WeReadVoice(id: "ai_male_2025b",
+                    displayName: "AI男生 2025B",
+                    systemVoiceHints: ["Li-mu", "Yu-shu", "Ting-Ting", "Mei-Jia"],
+                    pitch: 0.84,
+                    rateFactor: 0.95)
+    ]
+
+    static func named(_ id: String) -> WeReadVoice? {
+        all.first { $0.id == id }
+    }
 }
 
 /// 基于 AVSpeechSynthesizer 的听书控制器
@@ -15,8 +42,6 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
     private let synthesizer = AVSpeechSynthesizer()
     private var baseOffset: Int = 0
-    private var currentRate: Float = 1.0
-    private var currentVoiceIdentifier: String?
 
     /// 当前朗读到的章节内字符范围
     var onRange: ((NSRange) -> Void)?
@@ -33,79 +58,58 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         synthesizer.delegate = self
     }
 
-    // MARK: - 音色列表
+    // MARK: - 音色解析
 
-    /// 列出本机可用的中文语音（按女声/男声分组）
-    static func availableChineseVoices() -> [ChineseVoice] {
-        let voices = AVSpeechSynthesisVoice.speechVoices()
+    /// 所有中文语音（按名称索引）
+    static func allChineseVoices() -> [AVSpeechSynthesisVoice] {
+        AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.hasPrefix("zh") }
-        var result: [ChineseVoice] = []
-        var seen: Set<String> = []
-        for voice in voices {
-            // 优先普通话，排除粤语/台湾腔以外的方言可选保留
-            guard voice.language == "zh-CN" || voice.language == "zh-TW" || voice.language == "zh-HK" else { continue }
-            guard !seen.contains(voice.name) else { continue }
-            seen.insert(voice.name)
-            let genderName: String
-            switch voice.gender {
-            case .female: genderName = "female"
-            case .male: genderName = "male"
-            default: genderName = voice.name.contains("Ting") || voice.name.contains("Mei")
-                || voice.name.contains("Sinji") || voice.name.contains("Lili") ? "female" : "male"
-            }
-            let qualityName: String
-            if #available(iOS 16.0, *) {
-                qualityName = voice.quality == .premium ? "premium" : (voice.quality == .enhanced ? "enhanced" : "standard")
-            } else {
-                qualityName = "standard"
-            }
-            result.append(ChineseVoice(identifier: voice.identifier,
-                                       name: voice.name,
-                                       gender: genderName,
-                                       quality: qualityName))
-        }
-        return result.sorted { lhs, rhs in
-            if lhs.isPremium != rhs.isPremium { return lhs.isPremium }
-            return lhs.name < rhs.name
-        }
     }
 
-    /// 按用户偏好挑一个语音
-    static func resolveVoice(preference: String) -> AVSpeechSynthesisVoice? {
-        let voices = availableChineseVoices()
-        if preference == "systemMale" || preference == "male" {
-            if let male = voices.first(where: { $0.gender == "male" }),
-               let v = AVSpeechSynthesisVoice(identifier: male.identifier) {
-                return v
+    /// 为指定音色挑选一个最合适的系统语音
+    static func resolveVoice(for voice: WeReadVoice) -> AVSpeechSynthesisVoice? {
+        let candidates = allChineseVoices()
+        // 1. 按名称精确匹配
+        for hint in voice.systemVoiceHints {
+            if let matched = candidates.first(where: {
+                $0.name.localizedCaseInsensitiveContains(hint)
+            }) {
+                return matched
             }
-        } else if let female = voices.first(where: { $0.gender == "female" }),
-                  let v = AVSpeechSynthesisVoice(identifier: female.identifier) {
-            return v
         }
-        return AVSpeechSynthesisVoice(language: "zh-CN")
+        // 2. 男声偏好：找系统里明确标为 male 的
+        if voice.id.contains("male"),
+           #available(iOS 13.0, *),
+           let male = candidates.first(where: { $0.gender == .male }) {
+            return male
+        }
+        // 3. 女声偏好
+        if #available(iOS 13.0, *),
+           let female = candidates.first(where: { $0.gender == .female }) {
+            return female
+        }
+        // 4. 兜底：普通话
+        return AVSpeechSynthesisVoice(language: "zh-CN") ?? candidates.first
     }
 
     // MARK: - 播放控制
 
     /// 从章节文本的 startOffset 处开始朗读
-    func speak(chapterText: String, from startOffset: Int, rate: Float = 1.0, voiceIdentifier: String? = nil) {
+    func speak(chapterText: String, from startOffset: Int, rate: Float = 1.0, voiceID: String = "ai_female_2025a") {
         stop()
         let nsText = chapterText as NSString
         guard nsText.length > 0 else { return }
         let offset = max(0, min(startOffset, nsText.length - 1))
         let remaining = nsText.substring(from: offset)
         baseOffset = offset
-        currentRate = rate
-        currentVoiceIdentifier = voiceIdentifier
 
+        let voiceSetting = WeReadVoice.named(voiceID) ?? WeReadVoice.all[0]
         let utterance = AVSpeechUtterance(string: remaining)
-        utterance.voice = voiceIdentifier.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
-            ?? AVSpeechSynthesisVoice(language: "zh-CN")
-        utterance.rate = Self.avRate(fromMultiplier: rate)
-        utterance.pitchMultiplier = 1.0
+        utterance.voice = Self.resolveVoice(for: voiceSetting)
+        utterance.rate = Self.avRate(fromMultiplier: rate * voiceSetting.rateFactor)
+        utterance.pitchMultiplier = voiceSetting.pitch
         utterance.volume = 1.0
-        // 每段之间留一点停顿，更像真人朗读
-        utterance.postUtteranceDelay = 0.15
+        utterance.postUtteranceDelay = 0.12
         synthesizer.speak(utterance)
         onStateChanged?(true)
     }
@@ -113,7 +117,6 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     /// 倍速值 → AVSpeechUtterance.rate（0.5x 慢 ~ 3.0x 快）
     static func avRate(fromMultiplier multiplier: Float) -> Float {
         let clamped = min(max(multiplier, 0.5), 3.0)
-        // 默认语速 0.5 对应 1.0x
         return min(0.5 + (clamped - 1.0) * 0.16, 0.92)
     }
 

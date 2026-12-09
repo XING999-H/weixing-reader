@@ -26,35 +26,36 @@ enum Theme {
     static let orange = UIColor(hex: 0xFF8F1F)
     static let red = UIColor(hex: 0xFF6B6B)
 
-    /// 微信读书阅读器配色：白 / 米黄 / 护眼绿 / 夜间
+    /// 微信读书阅读界面配色（RGB 直接从微信读书阅读设置截图取色）
+    /// 颜色行：白 / 黄 / 绿 / 黑；正文页底色 #F8F8FA；正文纯黑
     static let readerThemes: [ReaderTheme] = [
-        // 1. 白色：微带暖调，避免纯白刺眼
+        // 1. 白色（微信读书「颜色」第 1 个）
         ReaderTheme(name: "白色",
-                    background: UIColor(hex: 0xFCFCFC),
-                    text: UIColor(hex: 0x1A1A1A),
-                    secondaryText: UIColor(hex: 0x999999),
-                    barBackground: UIColor(hex: 0xF7F7F7),
+                    background: UIColor(hex: 0xFFFFFF),
+                    text: UIColor(hex: 0x000000),
+                    secondaryText: UIColor(hex: 0xB2B2B2),
+                    barBackground: UIColor(hex: 0xF8F8FA),
                     isDark: false),
-        // 2. 米黄（微信读书默认阅读底色）
-        ReaderTheme(name: "米黄",
-                    background: UIColor(hex: 0xF7F1E3),
-                    text: UIColor(hex: 0x2B2B2B),
-                    secondaryText: UIColor(hex: 0x9C9587),
-                    barBackground: UIColor(hex: 0xEFE8D8),
+        // 2. 黄色（微信读书「颜色」第 2 个）
+        ReaderTheme(name: "黄色",
+                    background: UIColor(hex: 0xF7F0DE),
+                    text: UIColor(hex: 0x000000),
+                    secondaryText: UIColor(hex: 0xB5AC94),
+                    barBackground: UIColor(hex: 0xEFE7D2),
                     isDark: false),
-        // 3. 护眼绿
-        ReaderTheme(name: "护眼",
-                    background: UIColor(hex: 0xCCE8CF),
-                    text: UIColor(hex: 0x22301F),
-                    secondaryText: UIColor(hex: 0x70806C),
-                    barBackground: UIColor(hex: 0xC0DEC3),
+        // 3. 绿色（微信读书「颜色」第 3 个）
+        ReaderTheme(name: "绿色",
+                    background: UIColor(hex: 0xCDEFCE),
+                    text: UIColor(hex: 0x000000),
+                    secondaryText: UIColor(hex: 0x8FAE90),
+                    barBackground: UIColor(hex: 0xBFE4C1),
                     isDark: false),
-        // 4. 夜间
-        ReaderTheme(name: "夜间",
-                    background: UIColor(hex: 0x1C1C1E),
-                    text: UIColor(hex: 0xA8A8A8),
-                    secondaryText: UIColor(hex: 0x6B6B6B),
-                    barBackground: UIColor(hex: 0x121214),
+        // 4. 黑色（微信读书「颜色」第 4 个，夜间）
+        ReaderTheme(name: "黑色",
+                    background: UIColor(hex: 0x010101),
+                    text: UIColor(hex: 0x8A8A8A),
+                    secondaryText: UIColor(hex: 0x565656),
+                    barBackground: UIColor(hex: 0x181818),
                     isDark: true)
     ]
 

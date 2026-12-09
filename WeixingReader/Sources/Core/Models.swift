@@ -160,14 +160,16 @@ struct ReadingStats: Codable {
 
 /// 正文字体（对齐微信读书的字体选择）
 enum ReaderFontFamily: String, Codable, CaseIterable {
-    case system   // 系统（苹方）
-    case songti   // 宋体
-    case kaiti    // 楷体
-    case yuanti   // 圆体
-    case lanting  // 兰亭黑（回退到苹方中黑）
+    case cangerjinkai  // 仓耳今楷（微信读书字体）
+    case system        // 系统（苹方）
+    case songti        // 宋体
+    case kaiti         // 楷体
+    case yuanti        // 圆体
+    case lanting       // 兰亭黑
 
     var displayName: String {
         switch self {
+        case .cangerjinkai: return "仓耳今楷"
         case .system: return "系统"
         case .songti: return "宋体"
         case .kaiti: return "楷体"
@@ -179,6 +181,7 @@ enum ReaderFontFamily: String, Codable, CaseIterable {
     /// 候选字体名（依次尝试，取第一个可用的）
     var fontNameCandidates: [String] {
         switch self {
+        case .cangerjinkai: return ["TsangerJinKai02-W04", "TsangerJinKai02"]
         case .system: return ["PingFangSC-Regular", "PingFang SC"]
         case .songti: return ["SongtiSC-Regular", "STSongti-SC-Regular", "STSong", "Songti SC"]
         case .kaiti: return ["KaitiSC-Regular", "STKaiti-SC-Regular", "STKaiti", "Kaiti SC"]
@@ -217,15 +220,17 @@ enum PageTurnMode: String, Codable, CaseIterable {
 
 struct ReaderSettings: Codable {
     var fontSize: CGFloat = 19
-    var fontFamily: ReaderFontFamily = .system
+    /// 默认使用仓耳今楷（微信读书字体）
+    var fontFamily: ReaderFontFamily = .cangerjinkai
     var lineSpacing: CGFloat = 8
     var paragraphSpacing: CGFloat = 12
-    var themeIndex: Int = 1
+    /// 默认白色背景（微信读书「颜色」第 1 个）
+    var themeIndex: Int = 0
     var pageTurnMode: PageTurnMode = .curl
-    /// 听书语速（微信读书 0.5x~3.0x），保存倍速值
+    /// 听书语速（0.5x~3.0x）
     var speechRate: Float = 1.0
-    /// 听书音色标识：systemMale / systemFemale / auto
-    var speechVoice: String = "systemFemale"
+    /// 听书音色标识：ai_male_2025a / ai_male_2025b / ai_female_2025a / ai_female_2025b
+    var speechVoice: String = "ai_female_2025a"
 
     func font() -> UIFont {
         let size = fontSize

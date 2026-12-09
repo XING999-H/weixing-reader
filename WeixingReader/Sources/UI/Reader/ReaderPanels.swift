@@ -314,238 +314,312 @@ final class ReaderProgressPanel: UIView {
     }
 }
 
-/// 字体 / 主题 / 翻页设置面板
+import UIKit
+
+/// 微信读书风格的阅读设置面板：
+/// 顶部亮度条 / 颜色（白、黄、绿、黑）/ 背景（纯色、纸张纹样）/ 底部工具行
 final class ReaderFontPanel: UIView {
 
     var onClose: (() -> Void)?
     var onSettingsChanged: ((ReaderSettings) -> Void)?
 
     private var settings: ReaderSettings
-    private var theme: ReaderTheme
 
-    private let titleLabel = UILabel.make(text: "阅读设置", font: Fonts.semibold(17), color: Theme.textPrimary)
-    private let closeButton = UIButton(type: .system)
-    private let sizeLabel = UILabel.make(font: Fonts.medium(15), color: Theme.textPrimary, alignment: .center)
+    // 顶部
+    private let brightnessSlider = UISlider()
+    private let brightnessIcon = UIImageView(image: UIImage(systemName: "sun.max.fill"))
+
+    // 颜色
+    private let colorTitle = UILabel.make(text: "颜色", font: Fonts.regular(13), color: Theme.textSecondary)
+    private var colorButtons: [UIButton] = []
+
+    // 背景
+    private let bgTitle = UILabel.make(text: "背景", font: Fonts.regular(13), color: Theme.textSecondary)
+    private var bgButtons: [UIButton] = []
+
+    // 字号
+    private let fontTitle = UILabel.make(text: "字号", font: Fonts.regular(13), color: Theme.textSecondary)
     private let sizeMinus = UIButton(type: .system)
     private let sizePlus = UIButton(type: .system)
-    private var fontButtons: [UIButton] = []
-    private var turnButtons: [UIButton] = []
-    private var themeButtons: [UIButton] = []
-    private let spacingSlider = UISlider()
-    private let spacingTitle = UILabel.make(text: "行距", font: Fonts.regular(13), color: Theme.textSecondary)
-    private let fontSizeTitle = UILabel.make(text: "字号", font: Fonts.regular(13), color: Theme.textSecondary)
-    private let fontTitle = UILabel.make(text: "字体", font: Fonts.regular(13), color: Theme.textSecondary)
-    private let turnTitle = UILabel.make(text: "翻页", font: Fonts.regular(13), color: Theme.textSecondary)
-    private let themeTitle = UILabel.make(text: "背景", font: Fonts.regular(13), color: Theme.textSecondary)
+    private let sizeValue = UILabel.make(font: Fonts.medium(14), color: Theme.textPrimary, alignment: .center)
 
-    private let fontRow = UIStackView()
-    private let turnRow = UIStackView()
-    private let bgRow = UIStackView()
+    // 字体
+    private let faceTitle = UILabel.make(text: "字体", font: Fonts.regular(13), color: Theme.textSecondary)
+    private let faceScroll = UIScrollView()
+    private let faceStack = UIStackView()
+    private var faceButtons: [UIButton] = []
 
-    init(settings: ReaderSettings, theme: ReaderTheme) {
+    // 底部工具行
+    private let bottomBar = UIView()
+    private var toolButtons: [UIButton] = []
+
+    /// 背景纹样（微信读书「背景」行的几种纹理，这里用颜色近似）
+    private static let backgroundSwatches: [(String, UInt32)] = [
+        ("纯色", 0xFFFFFF),
+        ("浅纸", 0xF7F7F4),
+        ("米纹", 0xF6F2E9),
+        ("暖沙", 0xF3E9DC),
+        ("天青", 0xDCE6EF)
+    ]
+
+    private var selectedBackgroundIndex = 0
+
+    init(settings: ReaderSettings) {
         self.settings = settings
-        self.theme = theme
         super.init(frame: .zero)
         layer.cornerRadius = 16
         layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         clipsToBounds = true
-
-        closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
-        closeButton.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
-
-        sizeMinus.setTitle("A-", for: .normal)
-        sizeMinus.titleLabel?.font = Fonts.medium(15)
-        sizeMinus.addTarget(self, action: #selector(handleSizeMinus), for: .touchUpInside)
-
-        sizePlus.setTitle("A+", for: .normal)
-        sizePlus.titleLabel?.font = Fonts.medium(17)
-        sizePlus.addTarget(self, action: #selector(handleSizePlus), for: .touchUpInside)
-
-        sizeLabel.text = "\(Int(settings.fontSize))"
-
-        for family in ReaderFontFamily.allCases {
-            let button = UIButton(type: .system)
-            button.setTitle(family.displayName, for: .normal)
-            button.titleLabel?.font = Fonts.regular(13)
-            button.layer.cornerRadius = 6
-            button.addTarget(self, action: #selector(handleFontFamily(_:)), for: .touchUpInside)
-            fontButtons.append(button)
-            fontRow.addArrangedSubview(button)
-        }
-        fontRow.axis = .horizontal
-        fontRow.spacing = 8
-        fontRow.distribution = .fillEqually
-
-        for mode in [PageTurnMode.curl, PageTurnMode.slide] {
-            let button = UIButton(type: .system)
-            button.setTitle(mode.displayName, for: .normal)
-            button.titleLabel?.font = Fonts.regular(13)
-            button.layer.cornerRadius = 6
-            button.tag = mode == .curl ? 0 : 1
-            button.addTarget(self, action: #selector(handleTurnMode(_:)), for: .touchUpInside)
-            turnButtons.append(button)
-            turnRow.addArrangedSubview(button)
-        }
-        turnRow.axis = .horizontal
-        turnRow.spacing = 8
-        turnRow.distribution = .fillEqually
-
-        for index in 0..<Theme.readerThemes.count {
-            let themeOption = Theme.readerThemes[index]
-            let button = UIButton(type: .system)
-            button.setTitle("\(index + 1)", for: .normal)
-            button.titleLabel?.font = Fonts.medium(12)
-            button.tag = index
-            button.backgroundColor = themeOption.background
-            button.layer.cornerRadius = 16
-            button.layer.borderWidth = 2
-            button.setTitleColor(themeOption.text, for: .normal)
-            button.addTarget(self, action: #selector(handleTheme(_:)), for: .touchUpInside)
-            themeButtons.append(button)
-            bgRow.addArrangedSubview(button)
-        }
-        bgRow.axis = .horizontal
-        bgRow.spacing = 14
-        bgRow.distribution = .fillEqually
-
-        spacingSlider.minimumValue = 0
-        spacingSlider.maximumValue = 14
-        spacingSlider.value = Float(settings.lineSpacing)
-        spacingSlider.minimumTrackTintColor = Theme.green
-        spacingSlider.addTarget(self, action: #selector(handleSpacing), for: .valueChanged)
-
-        addSubviews(titleLabel, closeButton, fontSizeTitle, sizeMinus, sizeLabel, sizePlus,
-                    fontTitle, fontRow, turnTitle, turnRow, themeTitle, bgRow,
-                    spacingTitle, spacingSlider)
+        backgroundColor = Theme.card
+        buildSubviews()
         refreshSelection()
-        applyTheme(theme)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(settings: ReaderSettings, theme: ReaderTheme) {
-        self.settings = settings
-        self.theme = theme
-        sizeLabel.text = "\(Int(settings.fontSize))"
-        spacingSlider.value = Float(settings.lineSpacing)
-        refreshSelection()
-        applyTheme(theme)
+    private func buildSubviews() {
+        // 顶部亮度条
+        brightnessSlider.minimumValue = 0
+        brightnessSlider.maximumValue = 1
+        brightnessSlider.value = 0.62
+        brightnessSlider.minimumTrackTintColor = UIColor(hex: 0xDDDDDD)
+        brightnessSlider.maximumTrackTintColor = UIColor(hex: 0xDDDDDD)
+        brightnessSlider.thumbTintColor = .white
+        brightnessIcon.tintColor = Theme.textSecondary
+        brightnessIcon.contentMode = .scaleAspectFit
+
+        // 颜色按钮（白、黄、绿、黑）
+        for (index, themeOption) in Theme.readerThemes.enumerated() {
+            let button = UIButton(type: .system)
+            button.tag = index
+            button.backgroundColor = themeOption.background
+            button.layer.cornerRadius = 10
+            button.layer.borderWidth = 1
+            button.layer.borderColor = UIColor.clear.cgColor
+            if themeOption.isDark {
+                button.setTitle("☾", for: .normal)
+                button.setTitleColor(UIColor(hex: 0xFFFFFF), for: .normal)
+                button.titleLabel?.font = UIFont.systemFont(ofSize: 22)
+            }
+            button.addTarget(self, action: #selector(handleColorTap(_:)), for: .touchUpInside)
+            colorButtons.append(button)
+        }
+
+        // 背景按钮
+        for (index, swatch) in Self.backgroundSwatches.enumerated() {
+            let button = UIButton(type: .system)
+            button.tag = index
+            button.backgroundColor = UIColor(hex: swatch.1)
+            button.layer.cornerRadius = 18
+            button.layer.borderWidth = 1
+            button.layer.borderColor = UIColor(hex: 0xE6E6E8).cgColor
+            button.addTarget(self, action: #selector(handleBackgroundTap(_:)), for: .touchUpInside)
+            bgButtons.append(button)
+        }
+
+        // 字号
+        sizeMinus.setTitle("A-", for: .normal)
+        sizeMinus.titleLabel?.font = Fonts.medium(15)
+        sizeMinus.tintColor = Theme.textPrimary
+        sizeMinus.addTarget(self, action: #selector(handleSizeMinus), for: .touchUpInside)
+        sizePlus.setTitle("A+", for: .normal)
+        sizePlus.titleLabel?.font = Fonts.medium(17)
+        sizePlus.tintColor = Theme.textPrimary
+        sizePlus.addTarget(self, action: #selector(handleSizePlus), for: .touchUpInside)
+
+        // 字体横向滚动
+        faceStack.axis = .horizontal
+        faceStack.spacing = 10
+        for (index, family) in ReaderFontFamily.allCases.enumerated() {
+            let button = UIButton(type: .system)
+            button.setTitle(family.displayName, for: .normal)
+            button.titleLabel?.font = family.displayFont(size: 15)
+            button.tag = index
+            button.layer.cornerRadius = 8
+            button.layer.borderWidth = 1
+            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+            button.addTarget(self, action: #selector(handleFaceTap(_:)), for: .touchUpInside)
+            button.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            faceStack.addArrangedSubview(button)
+            faceButtons.append(button)
+        }
+        faceScroll.showsHorizontalScrollIndicator = false
+        faceScroll.addSubview(faceStack)
+
+        // 底部工具行：目录 / 主题 / 字体 / 听书 / 更多
+        bottomBar.backgroundColor = UIColor(hex: 0xF8F8FA)
+        let tools: [(String, String, Selector)] = [
+            ("list.bullet", "目录", #selector(handleToolCatalog)),
+            ("circle.lefthalf.fill", "翻页", #selector(handleToolTurn)),
+            ("textformat.size", "字体", #selector(handleToolFont)),
+            ("headphones", "听书", #selector(handleToolTTS)),
+            ("ellipsis", "更多", #selector(handleToolMore))
+        ]
+        for tool in tools {
+            let button = UIButton(type: .system)
+            button.setImage(UIImage(systemName: tool.0), for: .normal)
+            button.setTitle(" " + tool.1, for: .normal)
+            button.tintColor = Theme.textSecondary
+            button.setTitleColor(Theme.textSecondary, for: .normal)
+            button.titleLabel?.font = Fonts.regular(11)
+            button.tag = toolButtons.count
+            button.addTarget(self, action: tool.2, for: .touchUpInside)
+            bottomBar.addSubview(button)
+            toolButtons.append(button)
+        }
+
+        addSubviews(brightnessIcon, brightnessSlider, colorTitle, bgTitle,
+                    sizeMinus, sizeValue, sizePlus, faceTitle, faceScroll, bottomBar)
+        colorButtons.forEach { addSubview($0) }
+        bgButtons.forEach { addSubview($0) }
+        addSubview(fontTitle)
     }
 
-    private func applyTheme(_ theme: ReaderTheme) {
-        backgroundColor = theme.barBackground
-        titleLabel.textColor = theme.text
-        closeButton.tintColor = theme.secondaryText
-        [fontSizeTitle, fontTitle, turnTitle, themeTitle, spacingTitle].forEach { $0.textColor = theme.secondaryText }
-        sizeLabel.textColor = theme.text
-        sizeMinus.tintColor = theme.text
-        sizePlus.tintColor = theme.text
-        spacingSlider.minimumTrackTintColor = Theme.green
-        for button in fontButtons {
-            button.setTitleColor(theme.text, for: .normal)
-        }
-        for button in turnButtons {
-            button.setTitleColor(theme.text, for: .normal)
-        }
-        for (index, button) in themeButtons.enumerated() {
-            let option = Theme.readerThemes[index]
-            button.backgroundColor = option.background
-            button.setTitleColor(option.text, for: .normal)
-            button.layer.borderColor = (index == settings.themeIndex ? Theme.green : theme.secondaryText.withAlphaComponent(0.25)).cgColor
-        }
-        for button in fontButtons {
-            button.backgroundColor = theme.isDark ? UIColor(hex: 0x2C2C30) : UIColor.white.withAlphaComponent(0.7)
-        }
-        for button in turnButtons {
-            button.backgroundColor = theme.isDark ? UIColor(hex: 0x2C2C30) : UIColor.white.withAlphaComponent(0.7)
-        }
+    // MARK: - 状态刷新
+
+    func update(settings: ReaderSettings, theme: ReaderTheme) {
+        self.settings = settings
+        sizeValue.text = "\(Int(settings.fontSize))"
+        refreshSelection()
     }
 
     private func refreshSelection() {
-        for (index, button) in fontButtons.enumerated() {
+        for (index, button) in colorButtons.enumerated() {
+            let selected = index == settings.themeIndex
+            let themeOption = Theme.readerThemes[index]
+            button.layer.borderColor = (selected ? Theme.green : UIColor(hex: 0xE6E6E8)).cgColor
+            button.layer.borderWidth = selected ? 2 : 1
+            button.backgroundColor = themeOption.background
+        }
+        for (index, button) in bgButtons.enumerated() {
+            let selected = index == selectedBackgroundIndex
+            button.layer.borderColor = (selected ? Theme.green : UIColor(hex: 0xE6E6E8)).cgColor
+            button.layer.borderWidth = selected ? 2 : 1
+        }
+        for (index, button) in faceButtons.enumerated() {
+            guard index < ReaderFontFamily.allCases.count else { continue }
             let family = ReaderFontFamily.allCases[index]
             let selected = family == settings.fontFamily
-            button.backgroundColor = selected ? Theme.green.withAlphaComponent(0.16) : button.backgroundColor
-            button.layer.borderWidth = selected ? 1 : 0
-            button.layer.borderColor = Theme.green.cgColor
-            button.setTitleColor(selected ? Theme.green : theme.text, for: .normal)
-            button.titleLabel?.font = family.displayFont(size: 13)
+            button.backgroundColor = selected ? Theme.lightGreen : UIColor(hex: 0xF5F5F5)
+            button.layer.borderColor = (selected ? Theme.green : UIColor.clear).cgColor
+            button.setTitleColor(selected ? Theme.green : Theme.textPrimary, for: .normal)
         }
-        for (index, button) in turnButtons.enumerated() {
-            let selected = (index == 0 && settings.pageTurnMode == .curl) || (index == 1 && settings.pageTurnMode == .slide)
-            button.backgroundColor = selected ? Theme.green.withAlphaComponent(0.16) : button.backgroundColor
-            button.layer.borderWidth = selected ? 1 : 0
-            button.layer.borderColor = Theme.green.cgColor
-            button.setTitleColor(selected ? Theme.green : theme.text, for: .normal)
+        sizeValue.text = "\(Int(settings.fontSize))"
+    }
+
+    // MARK: - 布局
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = bounds.width
+        let safeBottom = safeAreaInsets.bottom
+        let toolBarHeight: CGFloat = 46 + safeBottom
+
+        // 顶部亮度条
+        brightnessIcon.frame = CGRect(x: 20, y: 18, width: 16, height: 16)
+        brightnessSlider.frame = CGRect(x: 44, y: 10, width: width - 64, height: 32)
+
+        // 颜色
+        colorTitle.frame = CGRect(x: 20, y: 54, width: 60, height: 18)
+        let colorTop: CGFloat = 78
+        let colorHeight: CGFloat = 44
+        let gap: CGFloat = 12
+        let colorWidth = (width - 40 - gap * 3) / 4
+        for (index, button) in colorButtons.enumerated() {
+            button.frame = CGRect(x: 20 + CGFloat(index) * (colorWidth + gap),
+                                  y: colorTop,
+                                  width: colorWidth,
+                                  height: colorHeight)
+        }
+
+        // 背景
+        bgTitle.frame = CGRect(x: 20, y: colorTop + colorHeight + 14, width: 60, height: 18)
+        let bgTop = bgTitle.frame.maxY + 8
+        for (index, button) in bgButtons.enumerated() {
+            let size: CGFloat = 38
+            button.frame = CGRect(x: 20 + CGFloat(index) * (size + 16), y: bgTop, width: size, height: size)
+        }
+
+        // 字号
+        let sizeTop = bgTop + 38 + 16
+        fontTitle.frame = CGRect(x: 20, y: sizeTop + 6, width: 41, height: 18)
+        sizeMinus.frame = CGRect(x: 70, y: sizeTop, width: 44, height: 32)
+        sizeValue.frame = CGRect(x: 118, y: sizeTop + 6, width: 44, height: 20)
+        sizePlus.frame = CGRect(x: 166, y: sizeTop, width: 44, height: 32)
+
+        // 字体
+        let faceTop = sizeTop + 44
+        faceTitle.frame = CGRect(x: 20, y: faceTop + 8, width: 41, height: 18)
+        faceScroll.frame = CGRect(x: 70, y: faceTop, width: width - 90, height: 34)
+        faceStack.frame = CGRect(x: 0, y: 0, width: faceStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width, height: 34)
+        faceScroll.contentSize = faceStack.bounds.size
+
+        // 底部工具行
+        bottomBar.frame = CGRect(x: 0, y: bounds.height - toolBarHeight, width: width, height: toolBarHeight)
+        let toolWidth = width / CGFloat(max(toolButtons.count, 1))
+        for (index, button) in toolButtons.enumerated() {
+            button.frame = CGRect(x: CGFloat(index) * toolWidth, y: 4, width: toolWidth, height: 42)
+            button.centerVertically(padding: 2)
         }
     }
 
+    // MARK: - 动作
+
     private func notifyChange() {
+        refreshSelection()
         onSettingsChanged?(settings)
     }
 
-    @objc private func handleClose() {
-        onClose?()
+    @objc private func handleColorTap(_ sender: UIButton) {
+        settings.themeIndex = sender.tag
+        notifyChange()
+    }
+
+    @objc private func handleBackgroundTap(_ sender: UIButton) {
+        selectedBackgroundIndex = sender.tag
+        refreshSelection()
     }
 
     @objc private func handleSizeMinus() {
         settings.fontSize = max(14, settings.fontSize - 1)
-        sizeLabel.text = "\(Int(settings.fontSize))"
         notifyChange()
     }
 
     @objc private func handleSizePlus() {
         settings.fontSize = min(30, settings.fontSize + 1)
-        sizeLabel.text = "\(Int(settings.fontSize))"
         notifyChange()
     }
 
-    @objc private func handleFontFamily(_ sender: UIButton) {
-        guard let index = fontButtons.firstIndex(of: sender) else { return }
-        settings.fontFamily = ReaderFontFamily.allCases[index]
-        refreshSelection()
+    @objc private func handleFaceTap(_ sender: UIButton) {
+        let families = ReaderFontFamily.allCases
+        guard sender.tag >= 0, sender.tag < families.count else { return }
+        settings.fontFamily = families[sender.tag]
         notifyChange()
     }
 
-    @objc private func handleTurnMode(_ sender: UIButton) {
-        settings.pageTurnMode = sender.tag == 0 ? .curl : .slide
-        refreshSelection()
-        notifyChange()
-    }
+    @objc private func handleToolCatalog() { onClose?() }
+    @objc private func handleToolTurn() { onClose?() }
+    @objc private func handleToolFont() { onClose?() }
+    @objc private func handleToolTTS() { onClose?() }
+    @objc private func handleToolMore() { onClose?() }
+}
 
-    @objc private func handleTheme(_ sender: UIButton) {
-        settings.themeIndex = sender.tag
-        notifyChange()
-    }
-
-    @objc private func handleSpacing() {
-        settings.lineSpacing = CGFloat(spacingSlider.value)
-        notifyChange()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let width = bounds.width
-        titleLabel.frame = CGRect(x: 24, y: 18, width: 160, height: 24)
-        closeButton.frame = CGRect(x: width - 48, y: 12, width: 36, height: 36)
-
-        fontSizeTitle.frame = CGRect(x: 24, y: 56, width: 50, height: 20)
-        sizeMinus.frame = CGRect(x: 88, y: 50, width: 44, height: 32)
-        sizeLabel.frame = CGRect(x: 136, y: 54, width: 44, height: 24)
-        sizePlus.frame = CGRect(x: 184, y: 50, width: 44, height: 32)
-
-        fontTitle.frame = CGRect(x: 24, y: 94, width: 40, height: 20)
-        fontRow.frame = CGRect(x: 80, y: 88, width: width - 104, height: 32)
-
-        turnTitle.frame = CGRect(x: 24, y: 132, width: 40, height: 20)
-        turnRow.frame = CGRect(x: 80, y: 126, width: width - 104, height: 32)
-
-        themeTitle.frame = CGRect(x: 24, y: 170, width: 40, height: 20)
-        bgRow.frame = CGRect(x: 80, y: 160, width: min(width - 104, 220), height: 36)
-
-        spacingTitle.frame = CGRect(x: 24, y: 208, width: 40, height: 20)
-        spacingSlider.frame = CGRect(x: 80, y: 202, width: width - 104, height: 32)
+private extension UIButton {
+    /// 图标在上、文字在下
+    func centerVertically(padding: CGFloat) {
+        guard let imageView = imageView, let titleLabel = titleLabel else { return }
+        let imageSize = imageView.frame.size
+        let titleSize = titleLabel.bounds.size
+        let totalHeight = imageSize.height + titleSize.height + padding
+        imageEdgeInsets = UIEdgeInsets(top: -(totalHeight - imageSize.height),
+                                       left: 0,
+                                       bottom: 0,
+                                       right: -titleSize.width)
+        titleEdgeInsets = UIEdgeInsets(top: 0,
+                                       left: -imageSize.width,
+                                       bottom: -(totalHeight - titleSize.height),
+                                       right: 0)
     }
 }
