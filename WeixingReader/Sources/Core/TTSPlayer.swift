@@ -95,6 +95,9 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     // MARK: - 播放控制
 
     /// 从章节文本的 startOffset 处开始朗读
+    ///
+    /// 优先使用离线神经网络语音（LocalTTS / sherpa-onnx）；
+    /// 若框架或模型不可用，自动回退到系统 AVSpeechSynthesizer。
     func speak(chapterText: String, from startOffset: Int, rate: Float = 1.0, voiceID: String = "ai_female_2025a") {
         stop()
         let nsText = chapterText as NSString
@@ -102,7 +105,29 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         let offset = max(0, min(startOffset, nsText.length - 1))
         let remaining = nsText.substring(from: offset)
         baseOffset = offset
+        currentVoiceID = voiceID
+        currentRate = rate
 
+        // 1) 尝试离线神经网络语音
+        if LocalTTS.shared.isAvailable, LocalTTS.Voice.named(voiceID) != nil {
+            let started = LocalTTS.shared.speak(
+                text: remaining,
+                voiceID: voiceID,
+                rate: rate,
+                onFinished: { [weak self] in
+                    guard let self = self, !self.usingSystemVoice else { return }
+                    self.onChapterFinished?()
+                }
+            )
+            if started {
+                usingSystemVoice = false
+                onStateChanged?(true)
+                return
+            }
+        }
+
+        // 2) 回退：系统语音
+        usingSystemVoice = true
         let voiceSetting = WeReadVoice.named(voiceID) ?? WeReadVoice.all[0]
         let utterance = AVSpeechUtterance(string: remaining)
         utterance.voice = Self.resolveVoice(for: voiceSetting)
@@ -114,6 +139,11 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         onStateChanged?(true)
     }
 
+    /// 当前是否在使用系统语音（而非离线模型）
+    private(set) var usingSystemVoice = true
+    private var currentVoiceID: String = ""
+    private var currentRate: Float = 1.0
+
     /// 倍速值 → AVSpeechUtterance.rate（0.5x 慢 ~ 3.0x 快）
     static func avRate(fromMultiplier multiplier: Float) -> Float {
         let clamped = min(max(multiplier, 0.5), 3.0)
@@ -121,18 +151,29 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     }
 
     func pause() {
+        if !usingSystemVoice {
+            LocalTTS.shared.pause()
+            onStateChanged?(false)
+            return
+        }
         guard synthesizer.isSpeaking, !synthesizer.isPaused else { return }
         synthesizer.pauseSpeaking(at: .word)
         onStateChanged?(false)
     }
 
     func resume() {
+        if !usingSystemVoice {
+            LocalTTS.shared.resume()
+            onStateChanged?(true)
+            return
+        }
         guard synthesizer.isPaused else { return }
         synthesizer.continueSpeaking()
         onStateChanged?(true)
     }
 
     func stop() {
+        LocalTTS.shared.stop()
         if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }

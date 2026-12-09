@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-${{ github.ref }}
@@ -56,8 +56,53 @@ jobs:
           fi
           xcodegen --version
 
+      - name: Fetch TTS assets (sherpa frameworks + Chinese models)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET_TAG: tts-assets-2026-12-10
+        run: |
+          set -euo pipefail
+          mkdir -p Frameworks WeixingReader/Resources/TTSModels
+          asset_url() {
+            gh release view "$ASSET_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq ".assets[] | select(.name == \"$1\") | .url" 2>/dev/null || true
+          }
+          download() {
+            local name="$1" dest="$2"
+            local url
+            url=$(asset_url "$name")
+            if [ -z "$url" ]; then
+              echo "::warning::TTS asset $name not found, skipping (fallback to system voice)"
+              return 1
+            fi
+            echo "Downloading $name ..."
+            gh api "$url" -H "Accept: application/octet-stream" > "/tmp/$name"
+            echo "Downloaded $(du -h /tmp/$name | cut -f1)"
+            tar -xzf "/tmp/$name" -C "$dest"
+            return 0
+          }
+          HAVE_FW=0
+          HAVE_MODELS=0
+          download "sherpa-frameworks.tar.gz" Frameworks && HAVE_FW=1 || true
+          download "tts-models.tar.gz" WeixingReader/Resources/TTSModels && HAVE_MODELS=1 || true
+          echo "FRAMEWORKS=$HAVE_FW MODELS=$HAVE_MODELS"
+          ls -la Frameworks/ || true
+          ls -la WeixingReader/Resources/TTSModels/ || true
+          if [ "$HAVE_FW" = "1" ]; then
+            echo "TTS_FRAMEWORKS_READY=1" >> "$GITHUB_ENV"
+          fi
+          if [ "$HAVE_MODELS" = "1" ]; then
+            echo "TTS_MODELS_READY=1" >> "$GITHUB_ENV"
+          fi
+
       - name: Generate Xcode project
-        run: xcodegen generate --spec project.yml
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_project.py
+          xcodegen generate --spec project.yml
+          echo '--- sherpa references in pbxproj ---'
+          grep -c 'sherpa' WeixingReader.xcodeproj/project.pbxproj || true
 
       - name: Build unsigned device app
         run: |

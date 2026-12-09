@@ -1,13 +1,13 @@
 import Foundation
 import AVFoundation
 
-/// 离线神经网络语音合成（基于 sherpa-onnx 的 VITS/Piper 中文模型）
+/// 离线神经网络语音合成（基于 sherpa-onnx 的 VITS / Piper 中文模型）
 ///
-/// 模型文件不随源码库分发，需放在 App Bundle 的 TTSModels/ 目录下：
-///   TTSModels/xiao_ya/zh_CN-xiao_ya-medium.onnx  + lexicon.txt / tokens.txt / *.fst
-///   TTSModels/chaowen/zh_CN-chaowen-medium.onnx  + lexicon.txt / tokens.txt / *.fst
+/// 模型文件不随源码库分发，放在 App Bundle 的 TTSModels/ 目录下：
+///   TTSModels/xiao_ya/zh_CN-xiao_ya-medium.onnx + lexicon.txt / tokens.txt / *.fst
+///   TTSModels/chaowen/zh_CN-chaowen-medium.onnx + lexicon.txt / tokens.txt / *.fst
 ///
-/// 若未集成 sherpa-onnx 框架或模型缺失，`isAvailable` 返回 false，
+/// 未链接 sherpa 框架或模型缺失时，`isAvailable` 为 false，
 /// TTSPlayer 会自动回退到系统 AVSpeechSynthesizer。
 final class LocalTTS {
 
@@ -19,7 +19,7 @@ final class LocalTTS {
         let directory: String
         /// onnx 文件名（不含扩展名）
         let modelName: String
-        /// 语速缩放（不同模型语速基准不同）
+        /// 语速缩放
         let speedFactor: Float
 
         static let all: [Voice] = [
@@ -43,15 +43,11 @@ final class LocalTTS {
     static let shared = LocalTTS()
     private init() {}
 
-    /// 朗读进度回调
-    var onProgress: ((NSRange) -> Void)?
-    /// 一段播放完成
+    /// 一段播放完成（供上层续读下一段）
     var onFinished: (() -> Void)?
 
-    #if canImport(SherpaOnnx)
-    private var engine: SherpaOnnxOfflineTtsWrapper?
+    private var tts: WeixingTTS?
     private var loadedVoiceID: String?
-    #endif
 
     private let audioQueue = DispatchQueue(label: "com.weixing.localtts.audio", qos: .userInteractive)
     private var audioEngine: AVAudioEngine?
@@ -60,87 +56,108 @@ final class LocalTTS {
 
     // MARK: - 可用性
 
-    /// 模型是否已随 App 打包
+    /// 编译时是否链接了 sherpa-onnx
+    static var isCompiledWithSherpa: Bool {
+        WeixingTTS.isCompiledWithSherpa()
+    }
+
+    /// 指定音色的模型是否已随 App 打包
     static func isModelBundled(_ voice: Voice) -> Bool {
-        for base in ["TTSModels/\(voice.directory)", voice.directory] {
-            if Bundle.main.path(forResource: voice.modelName, ofType: "onnx", inDirectory: base) != nil {
-                return true
-            }
-        }
-        if let root = Bundle.main.resourcePath {
-            let paths = [
-                "\(root)/TTSModels/\(voice.directory)/\(voice.modelName).onnx",
-                "\(root)/\(voice.directory)/\(voice.modelName).onnx"
-            ]
-            for p in paths where FileManager.default.fileExists(atPath: p) {
-                return true
-            }
-        }
-        return false
+        return modelDirectory(for: voice) != nil
+    }
+
+    /// 指定音色是否真正可用（框架 + 模型都具备）
+    static func isVoiceReady(_ voice: Voice) -> Bool {
+        return isCompiledWithSherpa && isModelBundled(voice)
     }
 
     var isAvailable: Bool {
-        #if canImport(SherpaOnnx)
+        guard LocalTTS.isCompiledWithSherpa else { return false }
         return Voice.all.contains { LocalTTS.isModelBundled($0) }
-        #else
-        return false
-        #endif
+    }
+
+    // MARK: - 目录查找
+
+    private static func modelDirectory(for voice: Voice) -> URL? {
+        let candidates: [URL?] = [
+            Bundle.main.resourceURL?.appendingPathComponent("TTSModels/\(voice.directory)"),
+            Bundle.main.resourceURL?.appendingPathComponent(voice.directory),
+            Bundle.main.bundleURL.appendingPathComponent("TTSModels/\(voice.directory)")
+        ]
+        for case let url? in candidates {
+            let onnx = url.appendingPathComponent("\(voice.modelName).onnx")
+            if FileManager.default.fileExists(atPath: onnx.path) {
+                return url
+            }
+        }
+        return nil
+    }
+
+    // MARK: - 引擎
+
+    private func engine(for voice: Voice) -> WeixingTTS? {
+        if let existing = tts, loadedVoiceID == voice.id {
+            return existing
+        }
+        tts?.destroy()
+        tts = nil
+        loadedVoiceID = nil
+
+        guard let dir = LocalTTS.modelDirectory(for: voice) else { return nil }
+        let modelPath = dir.appendingPathComponent("\(voice.modelName).onnx").path
+        let lexiconPath = dir.appendingPathComponent("lexicon.txt").path
+        let tokensPath = dir.appendingPathComponent("tokens.txt").path
+
+        var ruleFsts: [String] = []
+        for name in ["date.fst", "number.fst", "phone.fst"] {
+            let p = dir.appendingPathComponent(name).path
+            if FileManager.default.fileExists(atPath: p) {
+                ruleFsts.append(p)
+            }
+        }
+
+        guard let created = WeixingTTS(modelPath: modelPath,
+                                       lexiconPath: lexiconPath,
+                                       tokensPath: tokensPath,
+                                       ruleFstPaths: ruleFsts,
+                                       numThreads: 2,
+                                       noiseScale: 0.667,
+                                       noiseScaleW: 0.8,
+                                       lengthScale: 1.0) else {
+            return nil
+        }
+        tts = created
+        loadedVoiceID = voice.id
+        return created
     }
 
     // MARK: - 播放
 
-    /// 合成并播放一段文本；返回 false 表示不可用（调用方应回退到系统语音）
+    /// 合成并播放一段文本；返回 false 表示不可用（上层应回退到系统语音）
     @discardableResult
     func speak(text: String,
                voiceID: String,
                rate: Float,
-               onProgress: @escaping (NSRange) -> Void,
                onFinished: @escaping () -> Void) -> Bool {
-        #if canImport(SherpaOnnx)
-        guard let voice = Voice.named(voiceID), LocalTTS.isModelBundled(voice) else {
+        guard LocalTTS.isCompiledWithSherpa,
+              let voice = Voice.named(voiceID),
+              let engine = engine(for: voice) else {
             return false
         }
-        if engine == nil || loadedVoiceID != voiceID {
-            engine = makeEngine(for: voice)
-            loadedVoiceID = voiceID
-        }
-        guard let engine = engine else { return false }
-
         let speed = max(0.5, min(3.0, rate * voice.speedFactor))
-        guard let audio = engine.generate(text, sid: 0, speed: speed) else { return false }
-        let samples = audio.samples
-        let sampleRate = Int(audio.sampleRate)
-        guard !samples.isEmpty, sampleRate > 0 else { return false }
-
-        self.onProgress = onProgress
-        self.onFinished = onFinished
-        playPCM(samples: samples, sampleRate: sampleRate)
-        return true
-        #else
-        return false
-        #endif
-    }
-
-    func pause() {
-        playerNode?.pause()
-    }
-
-    func resume() {
-        playerNode?.play()
-    }
-
-    func stop() {
-        isPlaying = false
-        audioQueue.async { [weak self] in
-            self?.stopInternal()
+        guard let audio = engine.generate(withText: text, speakerId: 0, speed: speed),
+              audio.samples.count > 0 else {
+            return false
         }
+
+        self.onFinished = onFinished
+        playPCM(samples: audio.samples, sampleRate: Int(audio.sampleRate))
+        return true
     }
 
-    // MARK: - 音频输出
-
-    private func playPCM(samples: [Float], sampleRate: Int) {
+    private func playPCM(samples: [NSNumber], sampleRate: Int) {
         audioQueue.async { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, sampleRate > 0, !samples.isEmpty else { return }
             self.stopInternal()
 
             guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1),
@@ -150,9 +167,9 @@ final class LocalTTS {
             }
             buffer.frameLength = AVAudioFrameCount(samples.count)
             if let channel = buffer.floatChannelData?[0] {
-                samples.withUnsafeBufferPointer { src in
-                    guard let base = src.baseAddress else { return }
-                    channel.update(from: base, count: samples.count)
+                let count = samples.count
+                for i in 0..<count {
+                    channel[i] = samples[i].floatValue
                 }
             }
 
@@ -184,64 +201,25 @@ final class LocalTTS {
         }
     }
 
+    func pause() {
+        playerNode?.pause()
+    }
+
+    func resume() {
+        playerNode?.play()
+    }
+
+    func stop() {
+        isPlaying = false
+        audioQueue.async { [weak self] in
+            self?.stopInternal()
+        }
+    }
+
     private func stopInternal() {
         playerNode?.stop()
         audioEngine?.stop()
         playerNode = nil
         audioEngine = nil
     }
-
-    #if canImport(SherpaOnnx)
-    // MARK: - 引擎构建
-
-    private func makeEngine(for voice: Voice) -> SherpaOnnxOfflineTtsWrapper? {
-        guard let dir = modelDirectory(for: voice) else { return nil }
-        let modelPath = dir.appendingPathComponent("\(voice.modelName).onnx").path
-        guard FileManager.default.fileExists(atPath: modelPath) else { return nil }
-
-        let vits = sherpaOnnxOfflineTtsVitsModelConfig(
-            model: modelPath,
-            lexicon: dir.appendingPathComponent("lexicon.txt").path,
-            tokens: dir.appendingPathComponent("tokens.txt").path,
-            dataDir: "",
-            dictDir: ""
-        )
-        let modelConfig = sherpaOnnxOfflineTtsModelConfig(
-            vits: vits,
-            numThreads: 2,
-            debug: 0,
-            provider: "cpu"
-        )
-        let config = sherpaOnnxOfflineTtsConfig(
-            model: modelConfig,
-            ruleFsts: ruleFstPaths(in: dir),
-            ruleFars: "",
-            maxNumSentences: 1
-        )
-        return SherpaOnnxOfflineTtsWrapper(config: config)
-    }
-
-    private func modelDirectory(for voice: Voice) -> URL? {
-        if let root = Bundle.main.resourceURL {
-            for name in ["TTSModels/\(voice.directory)", voice.directory] {
-                let candidate = root.appendingPathComponent(name)
-                if FileManager.default.fileExists(atPath: candidate.path) {
-                    return candidate
-                }
-            }
-        }
-        return nil
-    }
-
-    private func ruleFstPaths(in dir: URL) -> String {
-        var paths: [String] = []
-        for name in ["date.fst", "number.fst", "phone.fst"] {
-            let p = dir.appendingPathComponent(name).path
-            if FileManager.default.fileExists(atPath: p) {
-                paths.append(p)
-            }
-        }
-        return paths.joined(separator: ",")
-    }
-    #endif
 }

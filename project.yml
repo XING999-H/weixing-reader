@@ -24,6 +24,9 @@ targets:
         type: folder
       - path: WeixingReader/Resources/Fonts
         type: folder
+      - path: WeixingReader/Resources/TTSModels
+        type: folder
+        optional: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.weixing.reader
@@ -36,6 +39,24 @@ targets:
         SUPPORTS_MACCATALYST: NO
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_EMIT_LOC_STRINGS: NO
+        # Objective-C 桥接：sherpa-onnx 的 C API 只能从 ObjC 调用
+        SWIFT_OBJC_BRIDGING_HEADER: WeixingReader/Sources/Core/WeixingReader-Bridging-Header.h
+        # 链接系统框架
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lc++"
+          - "-lz"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # 只在框架存在时才链接 sherpa（不影响无框架的构建）
+    dependencies:
+      - framework: Frameworks/sherpa-onnx.xcframework
+        embed: false
+        optional: true
+        link: true
+      - framework: Frameworks/onnxruntime.xcframework
+        embed: false
+        optional: true
+        link: true
 schemes:
   WeixingReader:
     build:
