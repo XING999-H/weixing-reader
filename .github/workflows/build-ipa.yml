@@ -127,13 +127,29 @@ jobs:
           launch -uiOpenReader -uiReaderSlide
           sleep 14
           xcrun simctl io booted screenshot screenshots/06-reader-slide.png || true
+          echo "=== 阅读器：工具栏 ==="
+          launch -uiOpenReader -uiReaderBars
+          sleep 14
+          xcrun simctl io booted screenshot screenshots/07-reader-bars.png || true
+          echo "=== 阅读器：字体与主题面板 ==="
+          launch -uiOpenReader -uiOpenFontPanel
+          sleep 14
+          xcrun simctl io booted screenshot screenshots/08-reader-fonts.png || true
+          echo "=== 阅读器：目录面板 ==="
+          launch -uiOpenReader -uiOpenCatalog
+          sleep 14
+          xcrun simctl io booted screenshot screenshots/09-reader-catalog.png || true
+          echo "=== 书架：继续阅读 ==="
+          launch
+          sleep 8
+          xcrun simctl io booted screenshot screenshots/10-shelf-continue.png || true
 
           echo "=== 抓取崩溃日志与控制台 ==="
           xcrun simctl terminate booted com.weixing.reader >/dev/null 2>&1 || true
           sleep 1
           ( xcrun simctl launch --console booted com.weixing.reader -uiOpenReader > screenshots/diagnostics/reader-console.txt 2>&1 & ) || true
           sleep 20
-          xcrun simctl io booted screenshot screenshots/07-reader-console.png || true
+          xcrun simctl io booted screenshot screenshots/11-reader-console.png || true
           cp ~/Library/Logs/DiagnosticReports/*Weixing*.ips screenshots/diagnostics/ 2>/dev/null || true
           cp ~/Library/Logs/DiagnosticReports/*WeixingReader*.ips screenshots/diagnostics/ 2>/dev/null || true
           xcrun simctl spawn booted log show --last 4m --style compact --predicate 'process == "WeixingReader"' > screenshots/diagnostics/weixing.log 2>&1 || true

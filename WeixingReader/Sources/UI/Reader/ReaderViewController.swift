@@ -137,15 +137,20 @@ final class ReaderViewController: UIViewController {
         handleLaunchArgumentsForScreenshots()
     }
 
-    /// 供 CI 截图：自动打开字体面板 / 目录面板
+    /// 供 CI 截图：自动打开字体面板 / 目录面板 / 工具栏
     private func handleLaunchArgumentsForScreenshots() {
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-uiReaderBars") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.setBarsVisible(true)
+            }
+        }
         if arguments.contains("-uiOpenCatalog") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 self?.handleCatalogTap()
             }
         } else if arguments.contains("-uiOpenFontPanel") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 self?.handleFontTap()
             }
         }
@@ -210,15 +215,19 @@ final class ReaderViewController: UIViewController {
         pvc.view.backgroundColor = currentTheme.background
         pvc.view.frame = view.bounds
         pvc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
+        currentLocation = location
+        // 必须先设置初始页，再把 view 加入视图层级：
+        // UIPageViewController 在 viewWillAppear 时会校验页面数组，
+        // 若此时还是空的会抛出 "number of provided view controllers (0)" 崩溃。
+        guard let initial = makePageViewController(for: location) else { return }
+        pvc.setViewControllers([initial], direction: .forward, animated: false)
+
         addChild(pvc)
         view.insertSubview(pvc.view, at: 0)
         pvc.didMove(toParent: self)
         pageViewController = pvc
 
-        currentLocation = location
-        if let initial = makePageViewController(for: location) {
-            pvc.setViewControllers([initial], direction: .forward, animated: false)
-        }
         view.bringSubviewToFront(topBar)
         view.bringSubviewToFront(bottomBar)
         prefetchNeighbors()
