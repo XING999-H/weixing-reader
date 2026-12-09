@@ -5,15 +5,27 @@
 
 #import "SherpaTTSBridge.h"
 
-// 只有链接了 sherpa-onnx 才编译真实实现
-#if __has_include(<sherpa-onnx/c-api/c-api.h>)
-#import <sherpa-onnx/c-api/c-api.h>
+// 链接了 sherpa-onnx 才编译真实实现。
+// 头文件查找顺序：
+//   1) <sherpa-onnx/c-api/c-api.h>  （HEADER_SEARCH_PATHS 指向 xcframework/Headers）
+//   2) "sherpa-onnx/c-api/c-api.h"  （同目录相对路径）
+//   3) 若定义了 WEIXING_FORCE_SHERPA（构建脚本注入），则强制启用
+#if defined(WEIXING_FORCE_SHERPA)
+#define WEIXING_HAS_SHERPA 1
+#elif __has_include(<sherpa-onnx/c-api/c-api.h>)
 #define WEIXING_HAS_SHERPA 1
 #elif __has_include("sherpa-onnx/c-api/c-api.h")
-#import "sherpa-onnx/c-api/c-api.h"
 #define WEIXING_HAS_SHERPA 1
 #else
 #define WEIXING_HAS_SHERPA 0
+#endif
+
+#if WEIXING_HAS_SHERPA
+#if __has_include(<sherpa-onnx/c-api/c-api.h>)
+#import <sherpa-onnx/c-api/c-api.h>
+#else
+#import "sherpa-onnx/c-api/c-api.h"
+#endif
 #endif
 
 @implementation WeixingTTSAudio

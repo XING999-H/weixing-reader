@@ -26,7 +26,6 @@ targets:
         type: folder
       - path: WeixingReader/Resources/TTSModels
         type: folder
-        optional: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.weixing.reader
@@ -41,22 +40,28 @@ targets:
         SWIFT_EMIT_LOC_STRINGS: NO
         # Objective-C 桥接：sherpa-onnx 的 C API 只能从 ObjC 调用
         SWIFT_OBJC_BRIDGING_HEADER: WeixingReader/Sources/Core/WeixingReader-Bridging-Header.h
-        # 链接系统框架
+        # ---- SHERPA_BEGIN ----
+        # sherpa-onnx 离线语音相关配置。
+        # 框架与模型不随仓库分发，CI 构建前从 Release 资产下载到 Frameworks/。
+        # 若框架缺失，scripts/prepare_project.py 会删除 SHERPA_BEGIN..SHERPA_END 之间的全部内容。
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Frameworks/sherpa-onnx.xcframework/Headers"
+          - "$(SRCROOT)/Frameworks/onnxruntime.xcframework/Headers"
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "$(inherited)"
+          - "WEIXING_FORCE_SHERPA=1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WEIXING_FORCE_SHERPA"
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-lc++"
           - "-lz"
+          - "-force_load"
+          - "$(SRCROOT)/Frameworks/sherpa-onnx.xcframework/ios-arm64/sherpa-onnx.a"
+          - "-force_load"
+          - "$(SRCROOT)/Frameworks/onnxruntime.xcframework/ios-arm64/onnxruntime.a"
+        # ---- SHERPA_END ----
         ENABLE_USER_SCRIPT_SANDBOXING: NO
-    # 只在框架存在时才链接 sherpa（不影响无框架的构建）
-    dependencies:
-      - framework: Frameworks/sherpa-onnx.xcframework
-        embed: false
-        optional: true
-        link: true
-      - framework: Frameworks/onnxruntime.xcframework
-        embed: false
-        optional: true
-        link: true
 schemes:
   WeixingReader:
     build:
