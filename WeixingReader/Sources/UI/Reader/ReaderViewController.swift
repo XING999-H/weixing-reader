@@ -62,11 +62,20 @@ final class ReaderViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = currentTheme.background
+        applyDebugLaunchOverrides()
         setupLoadingIndicator()
         setupBars()
         setupTTS()
         loadChapters()
         startReadingTimer()
+    }
+
+    /// CI/本地调试用：-uiReaderSlide 强制平移动画，便于排查仿真翻页相关问题
+    private func applyDebugLaunchOverrides() {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-uiReaderSlide") {
+            settings.pageTurnMode = .slide
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {

@@ -9,16 +9,16 @@ screenshots/
 xcuserdata/
 DerivedData/
 
-# 密钥（GitHub Token 等，绝不提交）
+# 密钥 / 本地授权（绝不提交）
 _private/
 
-# 资源整理脚本的临时数据（体积大，不提交）
+# 资源整理脚本的临时数据（体积大）
 Tools/
+
+# SSH 连接时可能误生成的文件
+*known_hosts*
 
 # 系统 / 编辑器
 .DS_Store
 Thumbs.db
 *.log
-# SSH known_hosts������ʱ�����ɣ�
-*known_hosts*
-

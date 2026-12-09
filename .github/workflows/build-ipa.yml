@@ -34,7 +34,6 @@ jobs:
           done
           echo "Selected Xcode: ${selected:-default}"
           xcodebuild -version
-          xcodebuild -showsdks | sed -n '1,20p'
 
       - name: Install XcodeGen
         run: |
@@ -101,7 +100,7 @@ jobs:
           xcrun simctl boot "iPhone 16" || true
           xcrun simctl bootstatus "iPhone 16" -b || true
           xcrun simctl install booted build-sim/Build/Products/Debug-iphonesimulator/WeixingReader.app
-          mkdir -p screenshots
+          mkdir -p screenshots/diagnostics
           shot() {
             sleep "$1"
             xcrun simctl io booted screenshot "screenshots/$2" || true
@@ -119,17 +118,31 @@ jobs:
           shot 6 03-ranking.png
           launch -uiTab 3
           shot 6 04-profile.png
+
+          echo "=== 阅读器：仿真翻页 ==="
           launch -uiOpenReader
-          shot 12 05-reader.png
-          launch -uiOpenReader -uiOpenFontPanel
-          shot 12 06-reader-fonts.png
-          launch -uiOpenReader -uiOpenCatalog
-          shot 12 07-reader-catalog.png
+          sleep 14
+          xcrun simctl io booted screenshot screenshots/05-reader.png || true
+          echo "=== 阅读器：平移翻页 ==="
+          launch -uiOpenReader -uiReaderSlide
+          sleep 14
+          xcrun simctl io booted screenshot screenshots/06-reader-slide.png || true
+
+          echo "=== 抓取崩溃日志与控制台 ==="
+          xcrun simctl terminate booted com.weixing.reader >/dev/null 2>&1 || true
+          sleep 1
+          ( xcrun simctl launch --console booted com.weixing.reader -uiOpenReader > screenshots/diagnostics/reader-console.txt 2>&1 & ) || true
+          sleep 20
+          xcrun simctl io booted screenshot screenshots/07-reader-console.png || true
+          cp ~/Library/Logs/DiagnosticReports/*Weixing*.ips screenshots/diagnostics/ 2>/dev/null || true
+          cp ~/Library/Logs/DiagnosticReports/*WeixingReader*.ips screenshots/diagnostics/ 2>/dev/null || true
+          xcrun simctl spawn booted log show --last 4m --style compact --predicate 'process == "WeixingReader"' > screenshots/diagnostics/weixing.log 2>&1 || true
+          ls -la screenshots screenshots/diagnostics || true
 
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: simulator-screenshots
-          path: screenshots/*.png
+          path: screenshots/**
           if-no-files-found: ignore

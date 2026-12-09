@@ -129,16 +129,18 @@ final class DiscoverViewController: UIViewController {
             makeBannerCard(title: item.0,
                            subtitle: item.1,
                            hue: CGFloat(index) * 0.09 + 0.34,
-                           width: width)
+                           width: width,
+                           height: 128)
         }
         return makeHorizontalRow(views, height: 128)
     }
 
-    private func makeBannerCard(title: String, subtitle: String, hue: CGFloat, width: CGFloat) -> UIView {
+    private func makeBannerCard(title: String, subtitle: String, hue: CGFloat, width: CGFloat, height: CGFloat) -> UIView {
         let banner = TapView()
         banner.layer.cornerRadius = 12
         banner.clipsToBounds = true
         banner.widthAnchor.constraint(equalToConstant: width).isActive = true
+        banner.heightAnchor.constraint(equalToConstant: height).isActive = true
 
         let gradientView = GradientView()
         gradientView.colors = [
