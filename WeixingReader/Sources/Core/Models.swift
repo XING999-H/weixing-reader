@@ -58,7 +58,7 @@ struct Book: Codable, Equatable {
     }
 
     var hasProgress: Bool {
-        progress.chapterIndex > 0 || progress.charOffset > 0
+        lastReadAt != nil || progress.chapterIndex > 0 || progress.charOffset > 0
     }
 
     var progressPercent: Double {

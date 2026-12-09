@@ -88,8 +88,14 @@ final class BookDetailViewController: UIViewController {
         let width = view.bounds.width
         let safeBottom = view.safeAreaInsets.bottom
         bottomBar.frame = CGRect(x: 0, y: view.bounds.height - safeBottom - 64, width: width, height: safeBottom + 64)
-        readButton.frame = CGRect(x: 20, y: 10, width: width - 20 - 138 - 12, height: 44)
-        shelfButton.frame = CGRect(x: width - 138 - 20, y: 10, width: 138, height: 44)
+        let onShelf = LibraryStore.shared.isOnShelf(id: currentBook.id)
+        shelfButton.isHidden = onShelf
+        if onShelf {
+            readButton.frame = CGRect(x: 20, y: 10, width: width - 40, height: 44)
+        } else {
+            readButton.frame = CGRect(x: 20, y: 10, width: width - 40 - 138 - 12, height: 44)
+            shelfButton.frame = CGRect(x: width - 138 - 20, y: 10, width: 138, height: 44)
+        }
 
         let top: CGFloat = 20
         let coverWidth: CGFloat = 128

@@ -301,7 +301,7 @@ private final class ContinueReadingCell: UICollectionViewCell {
     private let titleLabel = UILabel.make(font: Fonts.semibold(17), color: Theme.textPrimary)
     private let detailLabel = UILabel.make(font: Fonts.regular(12), color: Theme.textSecondary)
     private let progressLabel = UILabel.make(font: Fonts.regular(12), color: Theme.green)
-    private let continueButton = UIButton.make(title: "继续阅读")
+    private let continueButton = UIButton.make(title: "继续阅读", font: Fonts.medium(14))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -322,8 +322,8 @@ private final class ContinueReadingCell: UICollectionViewCell {
         let height = contentView.bounds.height
         coverView.frame = CGRect(x: 16, y: 14, width: 62, height: 84)
         let textX: CGFloat = 94
-        let buttonWidth: CGFloat = 88
-        titleLabel.frame = CGRect(x: textX, y: 20, width: contentView.bounds.width - textX - buttonWidth - 32, height: 22)
+        let buttonWidth: CGFloat = 98
+        titleLabel.frame = CGRect(x: textX, y: 20, width: contentView.bounds.width - textX - 24, height: 22)
         detailLabel.frame = CGRect(x: textX, y: 46, width: contentView.bounds.width - textX - 24, height: 16)
         progressLabel.frame = CGRect(x: textX, y: 68, width: contentView.bounds.width - textX - 24, height: 16)
         continueButton.frame = CGRect(x: contentView.bounds.width - buttonWidth - 16,
@@ -336,7 +336,13 @@ private final class ContinueReadingCell: UICollectionViewCell {
         coverView.book = book
         titleLabel.text = book.title
         detailLabel.text = "\(book.author) · \(book.category)"
-        progressLabel.text = book.hasProgress ? "已读 \(Int(book.progressPercent * 100))% · 继续阅读" : "尚未开始阅读"
+        if book.finished {
+            progressLabel.text = "已读完 · 继续阅读"
+        } else if book.lastReadAt != nil {
+            progressLabel.text = "已读 \(max(1, min(99, Int(book.progressPercent * 100))))% · 继续阅读"
+        } else {
+            progressLabel.text = "尚未开始阅读"
+        }
     }
 
     @objc private func handleContinue() {
