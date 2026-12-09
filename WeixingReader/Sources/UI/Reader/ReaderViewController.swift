@@ -56,7 +56,7 @@ final class ReaderViewController: UIViewController {
     }
 
     override var prefersStatusBarHidden: Bool { !barsVisible }
-    override var prefersStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
 
     override func viewDidLoad() {
@@ -256,8 +256,8 @@ final class ReaderViewController: UIViewController {
     }
 
     private func pageAfter(_ location: ReaderPageLocation) -> ReaderPageViewController? {
-        guard let layout = layouts[location.chapterIndex] else { return nil }
-        if location.pageIndex + 1 < layout.pageCount {
+        guard let currentLayout = layouts[location.chapterIndex] else { return nil }
+        if location.pageIndex + 1 < currentLayout.pageCount {
             return makePageViewController(for: ReaderPageLocation(chapterIndex: location.chapterIndex,
                                                                   pageIndex: location.pageIndex + 1))
         }

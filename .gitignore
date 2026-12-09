@@ -19,3 +19,6 @@ Tools/
 .DS_Store
 Thumbs.db
 *.log
+# SSH known_hosts（构建时误生成）
+*known_hosts*
+
