@@ -182,6 +182,16 @@ jobs:
           cp ~/Library/Logs/DiagnosticReports/*Weixing*.ips screenshots/diagnostics/ 2>/dev/null || true
           cp ~/Library/Logs/DiagnosticReports/*WeixingReader*.ips screenshots/diagnostics/ 2>/dev/null || true
           xcrun simctl spawn booted log show --last 4m --style compact --predicate 'process == "WeixingReader"' > screenshots/diagnostics/weixing.log 2>&1 || true
+          echo "=== 验证内置字体注册 ==="
+          xcrun simctl spawn booted log show --last 5m --style compact --predicate 'eventMessage CONTAINS "[FONT]"' > screenshots/diagnostics/font-check.txt 2>&1 || true
+          cat screenshots/diagnostics/font-check.txt || true
+          if grep -q "TsangerJinKai registered" screenshots/diagnostics/font-check.txt; then
+            echo "FONT_OK: 仓耳今楷已成功注册"
+          else
+            echo "::warning::FONT_CHECK: 未检测到仓耳今楷注册日志"
+          fi
+          echo "=== 检查 App 包内字体文件 ==="
+          ls -la build/Build/Products/Release-iphoneos/WeixingReader.app/Fonts/ || true
           ls -la screenshots screenshots/diagnostics || true
 
       - name: Upload screenshots

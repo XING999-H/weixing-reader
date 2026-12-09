@@ -22,3 +22,13 @@ Tools/
 .DS_Store
 Thumbs.db
 *.log
+# 离线 TTS 语音模型（体积大 / 个人授权，不纳入版本库）
+WeixingReader/Resources/TTSModels/*/
+WeixingReader/Resources/TTSModels/**/*.onnx
+WeixingReader/Resources/TTSModels/**/*.fst
+WeixingReader/Resources/TTSModels/**/lexicon.txt
+!WeixingReader/Resources/TTSModels/README.txt
+!WeixingReader/Resources/TTSModels/.gitkeep
+
+# sherpa-onnx 预编译框架产物
+Frameworks/*.xcframework

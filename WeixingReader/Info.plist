@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.0</string>
+	<string>1.2.1</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
@@ -51,7 +51,7 @@
 	<true/>
 	<key>UIAppFonts</key>
 	<array>
-		<string>TsangerJinKai02-W04.ttf</string>
+		<string>Fonts/TsangerJinKai02-W04.ttf</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>
