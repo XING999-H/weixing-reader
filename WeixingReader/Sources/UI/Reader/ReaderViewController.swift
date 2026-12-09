@@ -29,6 +29,7 @@ final class ReaderViewController: UIViewController {
     private var ttsBar: UIView?
     private var ttsBarLabel: UILabel?
     private var ttsToggleButton: UIButton?
+    private var ttsSpeedButton: UIButton?
 
     private var pendingSelectionRange: NSRange?
     private var pendingSelectionChapter: Int = 0
@@ -336,8 +337,7 @@ final class ReaderViewController: UIViewController {
         refreshVisiblePages()
         prefetchNeighbors()
         if continueTTS, tts.isSpeaking || tts.isPaused {
-            activateAudioSession()
-            tts.speak(chapterText: chapters[chapterIndex].text, from: 0)
+            startSpeaking(chapterIndex: chapterIndex, from: 0)
         }
     }
 
@@ -752,7 +752,12 @@ final class ReaderViewController: UIViewController {
 
         settings = newSettings
         LibraryStore.shared.updateSettings { current in
-            current = newSettings
+            current.fontSize = newSettings.fontSize
+            current.fontFamily = newSettings.fontFamily
+            current.lineSpacing = newSettings.lineSpacing
+            current.paragraphSpacing = newSettings.paragraphSpacing
+            current.themeIndex = newSettings.themeIndex
+            current.pageTurnMode = newSettings.pageTurnMode
         }
 
         if themeChanged {
@@ -818,9 +823,42 @@ final class ReaderViewController: UIViewController {
               let layout = layouts[currentLocation.chapterIndex],
               currentLocation.pageIndex < layout.pages.count else { return }
         let offset = layout.pages[currentLocation.pageIndex].charStart
-        activateAudioSession()
-        tts.speak(chapterText: chapters[currentLocation.chapterIndex].text, from: offset)
+        startSpeaking(chapterIndex: currentLocation.chapterIndex, from: offset)
         showTTSBar()
+    }
+
+    /// 统一的听书启动入口：朗读当前章节 + 应用语速与音色
+    private func startSpeaking(chapterIndex: Int, from offset: Int) {
+        guard chapterIndex >= 0, chapterIndex < chapters.count else { return }
+        activateAudioSession()
+        let voice = TTSPlayer.resolveVoice(preference: settings.speechVoice)
+        tts.speak(chapterText: chapters[chapterIndex].text,
+                  from: offset,
+                  rate: settings.speechRate,
+                  voiceIdentifier: voice?.identifier)
+    }
+
+    /// 听书面板：语速 / 音色
+    @objc private func handleTTSOptionsTap() {
+        let panel = TTSSettingsPanel(settings: settings)
+        panel.onChanged = { [weak self] newSettings in
+            guard let self = self else { return }
+            self.settings = newSettings
+            LibraryStore.shared.updateSettings { current in
+                current.speechRate = newSettings.speechRate
+                current.speechVoice = newSettings.speechVoice
+            }
+            self.refreshTTSBarRate()
+            // 正在朗读时立刻应用新语速/音色
+            if self.tts.isSpeaking || self.tts.isPaused {
+                if let layout = self.layouts[self.currentLocation.chapterIndex],
+                   self.currentLocation.pageIndex < layout.pages.count {
+                    let offset = self.layout.pages[self.currentLocation.pageIndex].charStart
+                    self.startSpeaking(chapterIndex: self.currentLocation.chapterIndex, from: offset)
+                }
+            }
+        }
+        present(panel, animated: true)
     }
 
     private func handleTTSRange(_ range: NSRange) {
@@ -855,25 +893,35 @@ final class ReaderViewController: UIViewController {
     private func showTTSBar() {
         hideTTSBar()
         let bar = UIView()
-        bar.backgroundColor = UIColor(hex: 0x1F1F22, alpha: 0.94)
+        bar.backgroundColor = UIColor(hex: 0x2A2A2C, alpha: 0.94)
         bar.layer.cornerRadius = 22
         let label = UILabel.make(text: "听书中 · \(book.title)", font: Fonts.regular(13), color: .white)
         let toggle = UIButton(type: .system)
         toggle.setImage(UIImage(systemName: "pause.fill"), for: .normal)
         toggle.tintColor = .white
         toggle.addTarget(self, action: #selector(handleTTSPlayPause), for: .touchUpInside)
+        let speed = UIButton(type: .system)
+        speed.setTitle(String(format: "%.1fx", settings.speechRate), for: .normal)
+        speed.setTitleColor(.white, for: .normal)
+        speed.titleLabel?.font = Fonts.medium(12)
+        speed.layer.borderColor = UIColor.white.withAlphaComponent(0.5).cgColor
+        speed.layer.borderWidth = 0.5
+        speed.layer.cornerRadius = 10
+        speed.addTarget(self, action: #selector(handleTTSOptionsTap), for: .touchUpInside)
         let stop = UIButton(type: .system)
         stop.setImage(UIImage(systemName: "xmark"), for: .normal)
         stop.tintColor = .white
         stop.addTarget(self, action: #selector(handleTTSStop), for: .touchUpInside)
-        bar.addSubviews(label, toggle, stop)
-        label.frame = CGRect(x: 16, y: 12, width: 190, height: 20)
-        toggle.frame = CGRect(x: 212, y: 10, width: 28, height: 24)
-        stop.frame = CGRect(x: 244, y: 10, width: 24, height: 24)
+        bar.addSubviews(label, speed, toggle, stop)
+        label.frame = CGRect(x: 16, y: 12, width: 150, height: 20)
+        speed.frame = CGRect(x: 168, y: 11, width: 46, height: 22)
+        toggle.frame = CGRect(x: 222, y: 10, width: 28, height: 24)
+        stop.frame = CGRect(x: 254, y: 10, width: 24, height: 24)
         view.addSubview(bar)
         ttsBar = bar
         ttsBarLabel = label
         ttsToggleButton = toggle
+        ttsSpeedButton = speed
         layoutBars()
     }
 
@@ -887,6 +935,11 @@ final class ReaderViewController: UIViewController {
         ttsBar = nil
         ttsBarLabel = nil
         ttsToggleButton = nil
+        ttsSpeedButton = nil
+    }
+
+    private func refreshTTSBarRate() {
+        ttsSpeedButton?.setTitle(String(format: "%.1fx", settings.speechRate), for: .normal)
     }
 
     @objc private func handleTTSPlayPause() {

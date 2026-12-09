@@ -158,11 +158,13 @@ struct ReadingStats: Codable {
     }
 }
 
+/// 正文字体（对齐微信读书的字体选择）
 enum ReaderFontFamily: String, Codable, CaseIterable {
-    case system
-    case songti
-    case kaiti
-    case yuanti
+    case system   // 系统（苹方）
+    case songti   // 宋体
+    case kaiti    // 楷体
+    case yuanti   // 圆体
+    case lanting  // 兰亭黑（回退到苹方中黑）
 
     var displayName: String {
         switch self {
@@ -170,16 +172,32 @@ enum ReaderFontFamily: String, Codable, CaseIterable {
         case .songti: return "宋体"
         case .kaiti: return "楷体"
         case .yuanti: return "圆体"
+        case .lanting: return "兰亭黑"
         }
     }
 
-    var fontName: String? {
+    /// 候选字体名（依次尝试，取第一个可用的）
+    var fontNameCandidates: [String] {
         switch self {
-        case .system: return nil
-        case .songti: return "Songti SC"
-        case .kaiti: return "Kaiti SC"
-        case .yuanti: return "Yuanti SC"
+        case .system: return ["PingFangSC-Regular", "PingFang SC"]
+        case .songti: return ["SongtiSC-Regular", "STSongti-SC-Regular", "STSong", "Songti SC"]
+        case .kaiti: return ["KaitiSC-Regular", "STKaiti-SC-Regular", "STKaiti", "Kaiti SC"]
+        case .yuanti: return ["YuantiSC-Regular", "STYuanti-SC-Regular", "STYuanti", "Yuanti SC"]
+        case .lanting: return ["PingFangSC-Medium", "PingFang SC"]
         }
+    }
+
+    /// 字体按钮上预览用的字号（用字体本身渲染字体名，更直观）
+    func displayFont(size: CGFloat) -> UIFont {
+        for name in fontNameCandidates {
+            if let font = UIFont(name: name, size: size) {
+                if self == .lanting {
+                    return UIFont.systemFont(ofSize: size, weight: .medium)
+                }
+                return font
+            }
+        }
+        return UIFont.systemFont(ofSize: size, weight: .regular)
     }
 }
 
@@ -204,11 +222,20 @@ struct ReaderSettings: Codable {
     var paragraphSpacing: CGFloat = 12
     var themeIndex: Int = 1
     var pageTurnMode: PageTurnMode = .curl
+    /// 听书语速（微信读书 0.5x~3.0x），保存倍速值
+    var speechRate: Float = 1.0
+    /// 听书音色标识：systemMale / systemFemale / auto
+    var speechVoice: String = "systemFemale"
 
     func font() -> UIFont {
         let size = fontSize
-        if let name = fontFamily.fontName, let font = UIFont(name: name, size: size) {
-            return font
+        for name in fontFamily.fontNameCandidates {
+            if let font = UIFont(name: name, size: size) {
+                if fontFamily == .lanting {
+                    return UIFont.systemFont(ofSize: size, weight: .medium)
+                }
+                return font
+            }
         }
         return UIFont.systemFont(ofSize: size, weight: .regular)
     }

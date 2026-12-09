@@ -87,16 +87,19 @@ enum ReaderLayoutBuilder {
                                    theme: ReaderTheme,
                                    settings: ReaderSettings) -> NSAttributedString {
         let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = settings.lineSpacing
+        // 微信读书正文行距偏宽松：行间距按字号比例给足
+        paragraphStyle.lineSpacing = settings.lineSpacing + settings.fontSize * 0.12
         paragraphStyle.paragraphSpacing = settings.paragraphSpacing
         paragraphStyle.firstLineHeadIndent = settings.fontSize * 2
         paragraphStyle.headIndent = 0
         paragraphStyle.alignment = .justified
         paragraphStyle.lineBreakMode = .byWordWrapping
+        // 隐藏换行符，避免段末出现空白行距
         let attributes: [NSAttributedString.Key: Any] = [
             .font: settings.font(),
             .foregroundColor: theme.text,
-            .paragraphStyle: paragraphStyle
+            .paragraphStyle: paragraphStyle,
+            .kern: settings.fontSize * 0.01
         ]
         return NSAttributedString(string: chapter.text, attributes: attributes)
     }

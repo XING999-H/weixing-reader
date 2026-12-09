@@ -471,6 +471,7 @@ final class ReaderFontPanel: UIView {
             button.layer.borderWidth = selected ? 1 : 0
             button.layer.borderColor = Theme.green.cgColor
             button.setTitleColor(selected ? Theme.green : theme.text, for: .normal)
+            button.titleLabel?.font = family.displayFont(size: 13)
         }
         for (index, button) in turnButtons.enumerated() {
             let selected = (index == 0 && settings.pageTurnMode == .curl) || (index == 1 && settings.pageTurnMode == .slide)
