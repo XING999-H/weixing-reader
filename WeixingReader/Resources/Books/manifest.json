@@ -1,0 +1,112 @@
+[
+  {
+    "id": "sanguoyanyi",
+    "title": "三国演义",
+    "author": "罗贯中",
+    "intro": "从桃园结义到三分归晋，群雄并起、谋略交锋。刘备的仁、曹操的雄、诸葛亮的智，在乱世棋盘上一一落子，写尽英雄的抱负与命运。",
+    "category": "历史小说",
+    "coverHue": 5,
+    "featured": true,
+    "charCount": 593538,
+    "chapterCount": 120
+  },
+  {
+    "id": "xiyouji",
+    "title": "西游记",
+    "author": "吴承恩",
+    "intro": "石猴出世，踏上十万八千里取经路。八十一难里，悟空、八戒、沙僧与唐僧各有执念，降妖也是降伏自心，荒诞处见世情。",
+    "category": "神魔小说",
+    "coverHue": 42,
+    "featured": true,
+    "charCount": 708050,
+    "chapterCount": 100
+  },
+  {
+    "id": "shuihuzhuan",
+    "title": "水浒传",
+    "author": "施耐庵",
+    "intro": "一百零八位好汉聚义梁山，从逼上梁山到招安离散。兄弟义气与庙堂昏暗交织，快意恩仇背后，是一曲江湖与时代的悲歌。",
+    "category": "英雄传奇",
+    "coverHue": 212,
+    "featured": true,
+    "charCount": 895560,
+    "chapterCount": 121
+  },
+  {
+    "id": "hongloumeng",
+    "title": "红楼梦",
+    "author": "曹雪芹",
+    "intro": "大观园里兴衰一梦。宝黛之情、贾府之盛，在日常琐细与诗酒雅集中缓缓铺开，繁华落尽处，写尽人世离合与无常。",
+    "category": "世情小说",
+    "coverHue": 338,
+    "featured": true,
+    "charCount": 851099,
+    "chapterCount": 120
+  },
+  {
+    "id": "nahan",
+    "title": "呐喊",
+    "author": "鲁迅",
+    "intro": "鲁迅以笔为刀，《狂人日记》《阿Q正传》等十四篇小说剖开旧社会的麻木与吃人礼教，字里行间是冷峻的悲悯与唤醒的呼喊。",
+    "category": "现代小说",
+    "coverHue": 22,
+    "featured": true,
+    "charCount": 69496,
+    "chapterCount": 15
+  },
+  {
+    "id": "zhaohuaxishi",
+    "title": "朝花夕拾",
+    "author": "鲁迅",
+    "intro": "十篇回忆散文，从百草园到三味书屋，从藤野先生到范爱农。少年旧事与师友身影在回望中浮现，温情里藏着清醒的批判。",
+    "category": "散文随笔",
+    "coverHue": 285,
+    "featured": false,
+    "charCount": 40759,
+    "chapterCount": 12
+  },
+  {
+    "id": "lunyu",
+    "title": "论语",
+    "author": "孔子及弟子",
+    "intro": "孔子与弟子的言行辑录，谈仁、论学、讲礼。一句学而时习之流传千年，为中国人立下修身与处世的根基。",
+    "category": "儒家经典",
+    "coverHue": 196,
+    "featured": false,
+    "charCount": 21666,
+    "chapterCount": 20
+  },
+  {
+    "id": "daodejing",
+    "title": "道德经",
+    "author": "老子",
+    "intro": "老子五千言，道法自然。上善若水、无为而无不为，以极简文字追问天地万物与本心的秩序，是中国哲学最深的源头之一。",
+    "category": "道家经典",
+    "coverHue": 158,
+    "featured": false,
+    "charCount": 7579,
+    "chapterCount": 81
+  },
+  {
+    "id": "sunzibingfa",
+    "title": "孙子兵法",
+    "author": "孙武",
+    "intro": "孙武十三篇，谋定而后动。知己知彼、百战不殆，不战而屈人之兵，讲的不只是战争，更是审时度势的东方智慧。",
+    "category": "兵家经典",
+    "coverHue": 355,
+    "featured": false,
+    "charCount": 7515,
+    "chapterCount": 13
+  },
+  {
+    "id": "tangshisanbaishou",
+    "title": "唐诗三百首",
+    "author": "蘅塘退士",
+    "intro": "蘅塘退士编选的唐诗精华，从五言古诗到七言绝句。李白的飘逸、杜甫的沉郁、王维的空灵，一卷在手，盛唐气象扑面。",
+    "category": "诗词歌赋",
+    "coverHue": 262,
+    "featured": true,
+    "charCount": 26846,
+    "chapterCount": 7
+  }
+]

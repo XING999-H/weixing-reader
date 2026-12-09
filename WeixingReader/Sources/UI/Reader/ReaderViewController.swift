@@ -1,28 +1,46 @@
 import UIKit
+import AVFoundation
 
-/// 阅读器（初版：单章文本渲染；随后迭代为分页仿真翻页）
 final class ReaderViewController: UIViewController {
 
     private let book: Book
     private var chapters: [Chapter] = []
-    private var chapterIndex = 0
-    private var theme: ReaderTheme
+    private var layouts: [Int: ReaderChapterLayout] = [:]
+    private var currentLocation = ReaderPageLocation(chapterIndex: 0, pageIndex: 0)
+    private var currentTheme: ReaderTheme
     private var settings: ReaderSettings
-    private var readingTimer: Timer?
-    private var lastProgressSave = Date()
+    private var pageMetrics: ReaderPageMetrics?
+    private var pageViewController: UIPageViewController?
+    private var barsVisible = false
 
-    private let textView = UITextView()
     private let topBar = UIView()
     private let bottomBar = UIView()
     private let backButton = UIButton(type: .system)
-    private let chapterTitleLabel = UILabel.make(font: Fonts.semibold(16), color: Theme.textPrimary, alignment: .center)
-    private let progressLabel = UILabel.make(font: Fonts.regular(11), color: Theme.textSecondary)
-    private let loadingView = UIActivityIndicatorView(style: .medium)
-    private var barsHidden = false
+    private let bookmarkButton = UIButton(type: .system)
+    private let titleLabel = UILabel.make(font: Fonts.medium(16), color: Theme.textPrimary, alignment: .center)
+    private let loadingIndicator = UIActivityIndicatorView(style: .large)
+
+    private var dimView: UIControl?
+    private var catalogPanel: ReaderCatalogPanel?
+    private var fontPanel: ReaderFontPanel?
+    private var progressPanel: ReaderProgressPanel?
+    private var selectionMenu: ReaderSelectionMenu?
+    private var selectionDismissControl: UIControl?
+    private var ttsBar: UIView?
+    private var ttsBarLabel: UILabel?
+    private var ttsToggleButton: UIButton?
+
+    private var pendingSelectionRange: NSRange?
+    private var pendingSelectionChapter: Int = 0
+    private var speakingRange: NSRange?
+
+    private var readingTimer: Timer?
+    private var lastProgressSave = Date()
+    private let tts = TTSPlayer()
 
     init(book: Book) {
         self.book = book
-        self.theme = Theme.readerTheme(at: LibraryStore.shared.settings.themeIndex)
+        self.currentTheme = Theme.readerTheme(at: LibraryStore.shared.settings.themeIndex)
         self.settings = LibraryStore.shared.settings
         super.init(nibName: nil, bundle: nil)
         hidesBottomBarWhenPushed = true
@@ -34,18 +52,19 @@ final class ReaderViewController: UIViewController {
 
     deinit {
         readingTimer?.invalidate()
+        tts.stop()
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle {
-        theme.isDark ? .lightContent : .darkContent
-    }
+    override var prefersStatusBarHidden: Bool { !barsVisible }
+    override var prefersStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = theme.background
+        view.backgroundColor = currentTheme.background
+        setupLoadingIndicator()
         setupBars()
-        setupTextView()
-        setupGestures()
+        setupTTS()
         loadChapters()
         startReadingTimer()
     }
@@ -59,88 +78,25 @@ final class ReaderViewController: UIViewController {
         super.viewWillDisappear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
         saveProgress()
+        tts.stop()
     }
 
-    private func setupBars() {
-        topBar.backgroundColor = theme.barBackground.withAlphaComponent(0.96)
-        bottomBar.backgroundColor = theme.barBackground.withAlphaComponent(0.96)
-        view.addSubviews(topBar, bottomBar)
-
-        backButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
-        backButton.tintColor = theme.text
-        backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
-
-        chapterTitleLabel.textColor = theme.text
-        progressLabel.textColor = theme.secondaryText
-        progressLabel.textAlignment = .center
-
-        topBar.addSubviews(backButton, chapterTitleLabel)
-        bottomBar.addSubview(progressLabel)
-
-        topBar.translatesAutoresizingMaskIntoConstraints = false
-        bottomBar.translatesAutoresizingMaskIntoConstraints = false
-        backButton.translatesAutoresizingMaskIntoConstraints = false
-        chapterTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        progressLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let safeTop = view.safeAreaLayoutGuide.topAnchor
-        NSLayoutConstraint.activate([
-            topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBar.topAnchor.constraint(equalTo: view.topAnchor),
-            topBar.bottomAnchor.constraint(equalTo: safeTop, constant: 52),
-
-            backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 12),
-            backButton.bottomAnchor.constraint(equalTo: topBar.bottomAnchor, constant: -12),
-            backButton.widthAnchor.constraint(equalToConstant: 32),
-            backButton.heightAnchor.constraint(equalToConstant: 32),
-
-            chapterTitleLabel.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 64),
-            chapterTitleLabel.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -64),
-            chapterTitleLabel.centerYAnchor.constraint(equalTo: backButton.centerYAnchor),
-
-            bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bottomBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bottomBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -48),
-
-            progressLabel.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 24),
-            progressLabel.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -24),
-            progressLabel.centerYAnchor.constraint(equalTo: bottomBar.centerYAnchor)
-        ])
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutBars()
     }
 
-    private func setupTextView() {
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.showsVerticalScrollIndicator = false
-        textView.backgroundColor = .clear
-        textView.textContainerInset = UIEdgeInsets(top: 24, left: 22, bottom: 32, right: 22)
-        textView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 64, right: 0)
-        view.insertSubview(textView, at: 0)
-        textView.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            textView.topAnchor.constraint(equalTo: view.topAnchor),
-            textView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
+    // MARK: - 加载
 
-        loadingView.color = theme.secondaryText
-        view.addSubview(loadingView)
-        loadingView.translatesAutoresizingMaskIntoConstraints = false
+    private func setupLoadingIndicator() {
+        loadingIndicator.color = currentTheme.secondaryText
+        view.addSubview(loadingIndicator)
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            loadingView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            loadingView.centerYAnchor.constraint(equalTo: view.centerYAnchor)
+            loadingIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: view.centerYAnchor)
         ])
-        loadingView.startAnimating()
-    }
-
-    private func setupGestures() {
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
-        tap.delegate = self
-        tap.cancelsTouchesInView = false
-        textView.addGestureRecognizer(tap)
+        loadingIndicator.startAnimating()
     }
 
     private func loadChapters() {
@@ -150,52 +106,770 @@ final class ReaderViewController: UIViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.chapters = loaded
-                self.chapterIndex = min(max(targetBook.progress.chapterIndex, 0), max(loaded.count - 1, 0))
-                self.renderChapter()
+                self.loadingIndicator.stopAnimating()
+                guard !loaded.isEmpty else {
+                    self.showToast("本书内容加载失败")
+                    return
+                }
+                self.setupInitialLayout()
             }
         }
     }
 
-    private func renderChapter() {
-        loadingView.stopAnimating()
-        guard chapterIndex >= 0 && chapterIndex < chapters.count else {
-            chapterTitleLabel.text = "加载失败"
-            progressLabel.text = "无法读取本书内容"
+    private func setupInitialLayout() {
+        pageMetrics = ReaderPageMetrics.defaultMetrics(for: view.bounds.size)
+        let savedChapter = min(max(book.progress.chapterIndex, 0), chapters.count - 1)
+        guard let layout = layout(for: savedChapter) else { return }
+        currentLocation = ReaderPageLocation(chapterIndex: savedChapter,
+                                             pageIndex: layout.pageIndex(containingCharOffset: book.progress.charOffset))
+        buildPageViewController(resetTo: currentLocation)
+        updateBarsContent()
+        showToast("点击屏幕中间呼出阅读菜单")
+        handleLaunchArgumentsForScreenshots()
+    }
+
+    /// 供 CI 截图：自动打开字体面板 / 目录面板
+    private func handleLaunchArgumentsForScreenshots() {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-uiOpenCatalog") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.handleCatalogTap()
+            }
+        } else if arguments.contains("-uiOpenFontPanel") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.handleFontTap()
+            }
+        }
+    }
+
+    // MARK: - 排版
+
+    private func layout(for chapterIndex: Int) -> ReaderChapterLayout? {
+        guard chapterIndex >= 0, chapterIndex < chapters.count, let metrics = pageMetrics else { return nil }
+        if let cached = layouts[chapterIndex] { return cached }
+        let layout = ReaderLayoutBuilder.build(chapter: chapters[chapterIndex],
+                                               chapterIndex: chapterIndex,
+                                               theme: currentTheme,
+                                               settings: settings,
+                                               metrics: metrics,
+                                               bookTitle: book.title,
+                                               bookProgress: 0)
+        if let layout = layout {
+            layouts[chapterIndex] = layout
+            trimLayoutCache(keeping: chapterIndex)
+        }
+        return layout
+    }
+
+    private func trimLayoutCache(keeping chapterIndex: Int) {
+        let keep: Set<Int> = [chapterIndex - 1, chapterIndex, chapterIndex + 1]
+        let keysToRemove = layouts.keys.filter { !keep.contains($0) }
+        for key in keysToRemove {
+            layouts.removeValue(forKey: key)
+        }
+    }
+
+    private func highlights(forChapter chapterIndex: Int) -> [Highlight] {
+        LibraryStore.shared.highlights(for: book.id).filter { $0.chapterIndex == chapterIndex }
+    }
+
+    private func bookProgress(at location: ReaderPageLocation) -> Double {
+        guard !chapters.isEmpty, let layout = layouts[location.chapterIndex] else { return 0 }
+        let pageFraction = layout.pageCount > 0 ? Double(location.pageIndex) / Double(layout.pageCount) : 0
+        return min(1.0, max(0.0, (Double(location.chapterIndex) + pageFraction) / Double(chapters.count)))
+    }
+
+    // MARK: - 翻页容器
+
+    private func buildPageViewController(resetTo location: ReaderPageLocation) {
+        if let existing = pageViewController {
+            existing.willMove(toParent: nil)
+            existing.view.removeFromSuperview()
+            existing.removeFromParent()
+            pageViewController = nil
+        }
+        let style: UIPageViewController.TransitionStyle = settings.pageTurnMode == .curl ? .pageCurl : .scroll
+        var options: [UIPageViewController.OptionsKey: Any]?
+        if style == .pageCurl {
+            options = [UIPageViewController.OptionsKey.spineLocation: UIPageViewController.SpineLocation.min.rawValue]
+        }
+        let pvc = UIPageViewController(transitionStyle: style,
+                                       navigationOrientation: .horizontal,
+                                       options: options)
+        pvc.dataSource = self
+        pvc.delegate = self
+        pvc.view.backgroundColor = currentTheme.background
+        pvc.view.frame = view.bounds
+        pvc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addChild(pvc)
+        view.insertSubview(pvc.view, at: 0)
+        pvc.didMove(toParent: self)
+        pageViewController = pvc
+
+        currentLocation = location
+        if let initial = makePageViewController(for: location) {
+            pvc.setViewControllers([initial], direction: .forward, animated: false)
+        }
+        view.bringSubviewToFront(topBar)
+        view.bringSubviewToFront(bottomBar)
+        prefetchNeighbors()
+    }
+
+    private func makePageViewController(for location: ReaderPageLocation) -> ReaderPageViewController? {
+        guard let layout = layout(for: location.chapterIndex),
+              location.pageIndex >= 0,
+              location.pageIndex < layout.pageCount else {
+            return nil
+        }
+        let pageVC = ReaderPageViewController(location: location)
+        pageVC.pageView.layout = layout
+        pageVC.pageView.pageIndex = location.pageIndex
+        pageVC.pageView.theme = currentTheme
+        pageVC.pageView.settings = settings
+        pageVC.pageView.bookTitle = book.title
+        pageVC.pageView.chapterHighlights = highlights(forChapter: location.chapterIndex)
+        pageVC.pageView.speakingRange = speakingRange
+        pageVC.pageView.bookProgress = bookProgress(at: location)
+        pageVC.pageView.onTap = { [weak self] point in
+            self?.handlePageTap(point)
+        }
+        pageVC.pageView.onLongPress = { [weak self] point, range in
+            self?.handleLongPress(at: point, range: range)
+        }
+        return pageVC
+    }
+
+    private func pageBefore(_ location: ReaderPageLocation) -> ReaderPageViewController? {
+        if location.pageIndex > 0 {
+            return makePageViewController(for: ReaderPageLocation(chapterIndex: location.chapterIndex,
+                                                                  pageIndex: location.pageIndex - 1))
+        }
+        var chapterIndex = location.chapterIndex - 1
+        while chapterIndex >= 0 {
+            if let layout = layout(for: chapterIndex), layout.pageCount > 0 {
+                return makePageViewController(for: ReaderPageLocation(chapterIndex: chapterIndex,
+                                                                      pageIndex: layout.pageCount - 1))
+            }
+            chapterIndex -= 1
+        }
+        return nil
+    }
+
+    private func pageAfter(_ location: ReaderPageLocation) -> ReaderPageViewController? {
+        guard let layout = layouts[location.chapterIndex] else { return nil }
+        if location.pageIndex + 1 < layout.pageCount {
+            return makePageViewController(for: ReaderPageLocation(chapterIndex: location.chapterIndex,
+                                                                  pageIndex: location.pageIndex + 1))
+        }
+        var chapterIndex = location.chapterIndex + 1
+        while chapterIndex < chapters.count {
+            if let nextLayout = layout(for: chapterIndex), nextLayout.pageCount > 0 {
+                return makePageViewController(for: ReaderPageLocation(chapterIndex: chapterIndex, pageIndex: 0))
+            }
+            chapterIndex += 1
+        }
+        return nil
+    }
+
+    private func turnPage(forward: Bool) {
+        guard let pvc = pageViewController,
+              let current = pvc.viewControllers?.first as? ReaderPageViewController else { return }
+        let target = forward ? pageAfter(current.location) : pageBefore(current.location)
+        guard let targetVC = target else {
+            showToast(forward ? "已经是最后一页了" : "已经是第一页了")
             return
         }
-        let chapter = chapters[chapterIndex]
-        chapterTitleLabel.text = chapter.title
-
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = settings.lineSpacing
-        paragraphStyle.paragraphSpacing = settings.paragraphSpacing
-        paragraphStyle.firstLineHeadIndent = settings.fontSize * 2
-        paragraphStyle.headIndent = 0
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: settings.font(),
-            .foregroundColor: theme.text,
-            .paragraphStyle: paragraphStyle
-        ]
-        textView.attributedText = NSAttributedString(string: chapter.text, attributes: attributes)
-        textView.backgroundColor = theme.background
-
-        let percent = chapters.count > 0 ? Double(chapterIndex + 1) / Double(chapters.count) : 0
-        progressLabel.text = "\(chapter.title) · 第 \(chapterIndex + 1)/\(chapters.count) 章 · \(Int(percent * 100))%"
-        view.backgroundColor = theme.background
-    }
-
-    @objc private func handleTap() {
-        barsHidden.toggle()
-        UIView.animate(withDuration: 0.18) {
-            self.topBar.alpha = self.barsHidden ? 0 : 1
-            self.bottomBar.alpha = self.barsHidden ? 0 : 1
+        pvc.setViewControllers([targetVC], direction: forward ? .forward : .reverse, animated: true) { [weak self] finished in
+            guard finished, let self = self else { return }
+            self.currentLocation = targetVC.location
+            self.updateBarsContent()
+            self.saveProgress()
+            self.refreshVisiblePages()
+            self.prefetchNeighbors()
         }
     }
 
-    @objc private func goBack() {
+    private func jumpToChapter(_ chapterIndex: Int, pageIndex: Int, continueTTS: Bool) {
+        guard chapterIndex >= 0, chapterIndex < chapters.count,
+              let layout = layout(for: chapterIndex) else { return }
+        let wasForward = chapterIndex >= currentLocation.chapterIndex
+        let target = ReaderPageLocation(chapterIndex: chapterIndex,
+                                        pageIndex: min(max(pageIndex, 0), layout.pageCount - 1))
+        currentLocation = target
+        if let pageVC = makePageViewController(for: target), let pvc = pageViewController {
+            pvc.setViewControllers([pageVC], direction: wasForward ? .forward : .reverse, animated: false)
+        }
+        updateBarsContent()
+        saveProgress()
+        refreshVisiblePages()
+        prefetchNeighbors()
+        if continueTTS, tts.isSpeaking || tts.isPaused {
+            activateAudioSession()
+            tts.speak(chapterText: chapters[chapterIndex].text, from: 0)
+        }
+    }
+
+    private func prefetchNeighbors() {
+        let chapterIndex = currentLocation.chapterIndex
+        _ = layout(for: chapterIndex - 1)
+        _ = layout(for: chapterIndex + 1)
+    }
+
+    // MARK: - 顶栏 / 底栏
+
+    private func setupBars() {
+        topBar.backgroundColor = currentTheme.barBackground
+        bottomBar.backgroundColor = currentTheme.barBackground
+        topBar.alpha = 0
+        bottomBar.alpha = 0
+        view.addSubviews(topBar, bottomBar)
+
+        backButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
+        backButton.tintColor = currentTheme.text
+        backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
+
+        bookmarkButton.setImage(UIImage(systemName: "bookmark"), for: .normal)
+        bookmarkButton.tintColor = currentTheme.text
+        bookmarkButton.addTarget(self, action: #selector(handleBookmark), for: .touchUpInside)
+
+        titleLabel.text = book.title
+        titleLabel.textColor = currentTheme.text
+        topBar.addSubviews(backButton, titleLabel, bookmarkButton)
+
+        let tools: [(String, String, Selector)] = [
+            ("list.bullet", "目录", #selector(handleCatalogTap)),
+            ("slider.horizontal.3", "进度", #selector(handleProgressTap)),
+            ("headphones", "听书", #selector(handleTTSTap)),
+            ("note.text", "笔记", #selector(handleNotesTap)),
+            ("textformat.size", "字体", #selector(handleFontTap))
+        ]
+        for tool in tools {
+            let button = ReaderToolButton(icon: tool.0, title: tool.1)
+            button.tintColor = currentTheme.secondaryText
+            button.addTarget(self, action: tool.2, for: .touchUpInside)
+            bottomBar.addSubview(button)
+        }
+    }
+
+    private func layoutBars() {
+        let width = view.bounds.width
+        let height = view.bounds.height
+        let safeTop = view.safeAreaInsets.top
+        let safeBottom = view.safeAreaInsets.bottom
+        topBar.frame = CGRect(x: 0, y: 0, width: width, height: safeTop + 52)
+        backButton.frame = CGRect(x: 12, y: safeTop + 10, width: 32, height: 32)
+        titleLabel.frame = CGRect(x: 56, y: safeTop + 12, width: width - 112, height: 24)
+        bookmarkButton.frame = CGRect(x: width - 44, y: safeTop + 10, width: 32, height: 32)
+        bottomBar.frame = CGRect(x: 0, y: height - safeBottom - 56, width: width, height: safeBottom + 56)
+        let toolWidth = width / 5
+        for (index, subview) in bottomBar.subviews.enumerated() {
+            subview.frame = CGRect(x: CGFloat(index) * toolWidth, y: 4, width: toolWidth, height: 44)
+        }
+        if let bar = ttsBar {
+            bar.frame = CGRect(x: (width - 280) / 2, y: height - safeBottom - 104, width: 280, height: 44)
+        }
+    }
+
+    private func setBarsVisible(_ visible: Bool) {
+        barsVisible = visible
+        UIView.animate(withDuration: 0.2) {
+            self.topBar.alpha = visible ? 1 : 0
+            self.bottomBar.alpha = visible ? 1 : 0
+        }
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
+    private func updateBarsContent() {
+        titleLabel.text = book.title
+        titleLabel.textColor = currentTheme.text
+        backButton.tintColor = currentTheme.text
+        bookmarkButton.tintColor = currentTheme.text
+        topBar.backgroundColor = currentTheme.barBackground
+        bottomBar.backgroundColor = currentTheme.barBackground
+        for subview in bottomBar.subviews {
+            (subview as? ReaderToolButton)?.apply(theme: currentTheme)
+        }
+        let bookmarked = isCurrentPageBookmarked()
+        bookmarkButton.setImage(UIImage(systemName: bookmarked ? "bookmark.fill" : "bookmark"), for: .normal)
+    }
+
+    private func isCurrentPageBookmarked() -> Bool {
+        guard let layout = layouts[currentLocation.chapterIndex],
+              currentLocation.pageIndex < layout.pages.count else { return false }
+        let pageStart = layout.pages[currentLocation.pageIndex].charStart
+        return LibraryStore.shared.bookmarks(for: book.id).contains {
+            $0.chapterIndex == currentLocation.chapterIndex && abs($0.charOffset - pageStart) < 120
+        }
+    }
+
+    private func isOverlayVisible() -> Bool {
+        dimView != nil || catalogPanel != nil || fontPanel != nil || progressPanel != nil
+    }
+
+    private func handlePageTap(_ point: CGPoint) {
+        if selectionMenu != nil {
+            dismissOverlays()
+            return
+        }
+        if isOverlayVisible() {
+            dismissOverlays()
+            return
+        }
+        let width = view.bounds.width
+        if barsVisible {
+            setBarsVisible(false)
+            return
+        }
+        if point.x < width * 0.28 {
+            turnPage(forward: false)
+        } else if point.x > width * 0.72 {
+            turnPage(forward: true)
+        } else {
+            setBarsVisible(true)
+        }
+    }
+
+    @objc private func handleBack() {
         saveProgress()
         navigationController?.popViewController(animated: true)
     }
+
+    @objc private func handleBookmark() {
+        guard let layout = layouts[currentLocation.chapterIndex],
+              currentLocation.pageIndex < layout.pages.count else { return }
+        let page = layout.pages[currentLocation.pageIndex]
+        let existing = LibraryStore.shared.bookmarks(for: book.id).first {
+            $0.chapterIndex == currentLocation.chapterIndex && abs($0.charOffset - page.charStart) < 120
+        }
+        if let existing = existing {
+            LibraryStore.shared.removeBookmark(id: existing.id)
+            showToast("已取消书签")
+        } else {
+            let nsText = chapters[currentLocation.chapterIndex].text as NSString
+            let excerptLength = min(40, max(0, nsText.length - page.charStart))
+            let excerpt = nsText.substring(with: NSRange(location: page.charStart, length: excerptLength))
+            let bookmark = Bookmark(bookID: book.id,
+                                    chapterIndex: currentLocation.chapterIndex,
+                                    charOffset: page.charStart,
+                                    chapterTitle: layout.chapterTitle,
+                                    excerpt: excerpt)
+            LibraryStore.shared.addBookmark(bookmark)
+            showToast("已添加书签")
+        }
+        updateBarsContent()
+    }
+
+    // MARK: - 长按划线
+
+    private func handleLongPress(at point: CGPoint, range: NSRange) {
+        guard let currentVC = pageViewController?.viewControllers?.first as? ReaderPageViewController else { return }
+        setBarsVisible(false)
+        pendingSelectionChapter = currentVC.location.chapterIndex
+        pendingSelectionRange = range
+        currentVC.pageView.showSelection(range)
+        showSelectionMenu(at: point)
+    }
+
+    private func showSelectionMenu(at point: CGPoint) {
+        dismissSelectionMenu()
+        let menuWidth: CGFloat = 240
+        let menuHeight: CGFloat = 44
+        var originY = point.y - menuHeight - 14
+        if originY < view.safeAreaInsets.top + 10 {
+            originY = point.y + 18
+        }
+        let originX = min(max(point.x - menuWidth / 2, 12), view.bounds.width - menuWidth - 12)
+        let menu = ReaderSelectionMenu(frame: CGRect(x: originX, y: originY, width: menuWidth, height: menuHeight))
+        menu.onAction = { [weak self] action in
+            self?.handleSelectionAction(action)
+        }
+        let dismissControl = UIControl(frame: view.bounds)
+        dismissControl.backgroundColor = .clear
+        dismissControl.addTarget(self, action: #selector(dismissSelectionMenuAction), for: .touchUpInside)
+        view.addSubview(dismissControl)
+        view.addSubview(menu)
+        selectionDismissControl = dismissControl
+        selectionMenu = menu
+    }
+
+    @objc private func dismissSelectionMenuAction() {
+        dismissSelectionMenu()
+        refreshVisiblePages(clearSelection: true)
+    }
+
+    private func dismissSelectionMenu() {
+        selectionMenu?.removeFromSuperview()
+        selectionDismissControl?.removeFromSuperview()
+        selectionMenu = nil
+        selectionDismissControl = nil
+    }
+
+    private func handleSelectionAction(_ action: ReaderSelectionAction) {
+        defer {
+            dismissSelectionMenu()
+        }
+        guard let range = pendingSelectionRange,
+              pendingSelectionChapter >= 0,
+              pendingSelectionChapter < chapters.count else { return }
+        let text = selectedText(inChapter: pendingSelectionChapter, range: range)
+        switch action {
+        case .highlight:
+            let highlight = Highlight(bookID: book.id,
+                                      chapterIndex: pendingSelectionChapter,
+                                      start: range.location,
+                                      end: range.location + range.length,
+                                      colorIndex: 1,
+                                      note: nil,
+                                      text: text)
+            LibraryStore.shared.addHighlight(highlight)
+            refreshVisiblePages(clearSelection: true)
+            showToast("已划线")
+        case .note:
+            presentNoteEditor(range: range, text: text)
+        case .copyText:
+            UIPasteboard.general.string = text
+            refreshVisiblePages(clearSelection: true)
+            showToast("已复制")
+        case .cancel:
+            refreshVisiblePages(clearSelection: true)
+        }
+    }
+
+    private func selectedText(inChapter chapterIndex: Int, range: NSRange) -> String {
+        guard chapterIndex >= 0, chapterIndex < chapters.count else { return "" }
+        let nsText = chapters[chapterIndex].text as NSString
+        guard range.location >= 0, range.location + range.length <= nsText.length else { return "" }
+        return nsText.substring(with: range)
+    }
+
+    private func presentNoteEditor(range: NSRange, text: String) {
+        let alert = UIAlertController(title: "写想法", message: text, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = "写下你的想法…"
+            field.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            let note = alert.textFields?.first?.text ?? ""
+            let highlight = Highlight(bookID: self.book.id,
+                                      chapterIndex: self.pendingSelectionChapter,
+                                      start: range.location,
+                                      end: range.location + range.length,
+                                      colorIndex: 1,
+                                      note: note,
+                                      text: text)
+            LibraryStore.shared.addHighlight(highlight)
+            self.refreshVisiblePages(clearSelection: true)
+            self.showToast("已保存想法")
+        })
+        present(alert, animated: true)
+    }
+
+    private func refreshVisiblePages(clearSelection: Bool = false) {
+        guard let pvc = pageViewController else { return }
+        for case let pageVC as ReaderPageViewController in pvc.viewControllers ?? [] {
+            pageVC.pageView.chapterHighlights = highlights(forChapter: pageVC.location.chapterIndex)
+            pageVC.pageView.speakingRange = speakingRange
+            if clearSelection {
+                pageVC.pageView.clearSelection()
+            }
+            pageVC.pageView.setNeedsDisplay()
+        }
+    }
+
+    // MARK: - 面板
+
+    private func dimBackground() {
+        let dim = UIControl(frame: view.bounds)
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        dim.alpha = 0
+        dim.addTarget(self, action: #selector(handleDimTap), for: .touchUpInside)
+        view.addSubview(dim)
+        UIView.animate(withDuration: 0.2) { dim.alpha = 1 }
+        dimView = dim
+    }
+
+    @objc private func handleDimTap() {
+        dismissOverlays()
+    }
+
+    private func dismissOverlays() {
+        let panels: [UIView?] = [dimView, catalogPanel, fontPanel, progressPanel, selectionMenu, selectionDismissControl]
+        let existing = panels.compactMap { $0 }
+        guard !existing.isEmpty else { return }
+        UIView.animate(withDuration: 0.2, animations: {
+            self.dimView?.alpha = 0
+            self.catalogPanel?.frame.origin.x = -self.view.bounds.width
+            self.fontPanel?.frame.origin.y = self.view.bounds.height
+            self.progressPanel?.frame.origin.y = self.view.bounds.height
+        }, completion: { _ in
+            existing.forEach { $0.removeFromSuperview() }
+        })
+        dimView = nil
+        catalogPanel = nil
+        fontPanel = nil
+        progressPanel = nil
+        selectionMenu = nil
+        selectionDismissControl = nil
+    }
+
+    @objc private func handleCatalogTap() {
+        presentCatalogPanel(tabIndex: 0)
+    }
+
+    @objc private func handleNotesTap() {
+        presentCatalogPanel(tabIndex: 2)
+    }
+
+    private func presentCatalogPanel(tabIndex: Int) {
+        setBarsVisible(false)
+        dismissOverlays()
+        let width = min(view.bounds.width * 0.86, 380)
+        let panel = ReaderCatalogPanel()
+        panel.frame = CGRect(x: -width, y: 0, width: width, height: view.bounds.height)
+        panel.configure(theme: currentTheme,
+                        chapterTitles: chapters.map { $0.title },
+                        currentChapter: currentLocation.chapterIndex,
+                        bookmarks: LibraryStore.shared.bookmarks(for: book.id),
+                        highlights: LibraryStore.shared.highlights(for: book.id))
+        panel.selectTab(tabIndex)
+        panel.onClose = { [weak self] in self?.dismissOverlays() }
+        panel.onSelectChapter = { [weak self] index in
+            guard let self = self else { return }
+            let keepTTS = self.tts.isSpeaking || self.tts.isPaused
+            self.dismissOverlays()
+            self.jumpToChapter(index, pageIndex: 0, continueTTS: keepTTS)
+        }
+        panel.onSelectBookmark = { [weak self] bookmark in
+            guard let self = self else { return }
+            let keepTTS = self.tts.isSpeaking || self.tts.isPaused
+            self.dismissOverlays()
+            self.jump(toChapter: bookmark.chapterIndex, charOffset: bookmark.charOffset, continueTTS: keepTTS)
+        }
+        panel.onSelectHighlight = { [weak self] highlight in
+            guard let self = self else { return }
+            let keepTTS = self.tts.isSpeaking || self.tts.isPaused
+            self.dismissOverlays()
+            self.jump(toChapter: highlight.chapterIndex, charOffset: highlight.start, continueTTS: keepTTS)
+        }
+        dimBackground()
+        view.addSubview(panel)
+        catalogPanel = panel
+        UIView.animate(withDuration: 0.24) {
+            panel.frame.origin.x = 0
+        }
+    }
+
+    private func jump(toChapter chapterIndex: Int, charOffset: Int, continueTTS: Bool) {
+        guard chapterIndex >= 0, chapterIndex < chapters.count, let layout = layout(for: chapterIndex) else { return }
+        let pageIndex = layout.pageIndex(containingCharOffset: charOffset)
+        jumpToChapter(chapterIndex, pageIndex: pageIndex, continueTTS: continueTTS)
+    }
+
+    @objc private func handleProgressTap() {
+        setBarsVisible(false)
+        dismissOverlays()
+        let panel = ReaderProgressPanel()
+        let panelHeight: CGFloat = 220 + view.safeAreaInsets.bottom
+        panel.frame = CGRect(x: 0, y: view.bounds.height, width: view.bounds.width, height: panelHeight)
+        let info = "第 \(currentLocation.chapterIndex + 1)/\(chapters.count) 章"
+        panel.configure(theme: currentTheme, progress: bookProgress(at: currentLocation), info: info)
+        panel.onClose = { [weak self] in self?.dismissOverlays() }
+        panel.onJump = { [weak self] value in
+            guard let self = self, !self.chapters.isEmpty else { return }
+            let chapter = min(max(Int(Double(self.chapters.count) * value), 0), self.chapters.count - 1)
+            let keepTTS = self.tts.isSpeaking || self.tts.isPaused
+            self.dismissOverlays()
+            self.jumpToChapter(chapter, pageIndex: 0, continueTTS: keepTTS)
+        }
+        dimBackground()
+        view.addSubview(panel)
+        progressPanel = panel
+        UIView.animate(withDuration: 0.24) {
+            panel.frame.origin.y = self.view.bounds.height - panelHeight
+        }
+    }
+
+    @objc private func handleFontTap() {
+        setBarsVisible(false)
+        dismissOverlays()
+        let panelHeight: CGFloat = 260 + view.safeAreaInsets.bottom
+        let panel = ReaderFontPanel(settings: settings, theme: currentTheme)
+        panel.frame = CGRect(x: 0, y: view.bounds.height, width: view.bounds.width, height: panelHeight)
+        panel.onClose = { [weak self] in self?.dismissOverlays() }
+        panel.onSettingsChanged = { [weak self] newSettings in
+            self?.apply(settings: newSettings)
+        }
+        dimBackground()
+        view.addSubview(panel)
+        fontPanel = panel
+        UIView.animate(withDuration: 0.24) {
+            panel.frame.origin.y = self.view.bounds.height - panelHeight
+        }
+    }
+
+    private func apply(settings newSettings: ReaderSettings) {
+        let preservedOffset = currentCharOffset()
+        let themeChanged = newSettings.themeIndex != settings.themeIndex
+        let layoutChanged = newSettings.fontSize != settings.fontSize
+            || newSettings.fontFamily != settings.fontFamily
+            || newSettings.lineSpacing != settings.lineSpacing
+            || newSettings.paragraphSpacing != settings.paragraphSpacing
+        let modeChanged = newSettings.pageTurnMode != settings.pageTurnMode
+
+        settings = newSettings
+        LibraryStore.shared.updateSettings { current in
+            current = newSettings
+        }
+
+        if themeChanged {
+            currentTheme = Theme.readerTheme(at: settings.themeIndex)
+            view.backgroundColor = currentTheme.background
+            pageViewController?.view.backgroundColor = currentTheme.background
+            updateBarsContent()
+        }
+
+        if layoutChanged {
+            layouts.removeAll()
+            if let offset = preservedOffset, let layout = layout(for: currentLocation.chapterIndex) {
+                currentLocation.pageIndex = layout.pageIndex(containingCharOffset: offset)
+            }
+        }
+
+        if layoutChanged || modeChanged {
+            let location = currentLocation
+            buildPageViewController(resetTo: location)
+            updateBarsContent()
+        }
+
+        fontPanel?.update(settings: settings, theme: currentTheme)
+    }
+
+    private func currentCharOffset() -> Int? {
+        guard let layout = layouts[currentLocation.chapterIndex],
+              currentLocation.pageIndex >= 0,
+              currentLocation.pageIndex < layout.pages.count else { return nil }
+        return layout.pages[currentLocation.pageIndex].charStart
+    }
+
+    // MARK: - 听书
+
+    private func setupTTS() {
+        tts.onRange = { [weak self] range in
+            self?.handleTTSRange(range)
+        }
+        tts.onChapterFinished = { [weak self] in
+            self?.handleTTSChapterFinished()
+        }
+        tts.onStateChanged = { [weak self] playing in
+            self?.updateTTSBar(playing: playing)
+        }
+    }
+
+    private func activateAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? session.setActive(true)
+    }
+
+    @objc private func handleTTSTap() {
+        if tts.isSpeaking || tts.isPaused {
+            tts.stop()
+            speakingRange = nil
+            hideTTSBar()
+            refreshVisiblePages()
+            showToast("已停止听书")
+            return
+        }
+        guard !chapters.isEmpty,
+              let layout = layouts[currentLocation.chapterIndex],
+              currentLocation.pageIndex < layout.pages.count else { return }
+        let offset = layout.pages[currentLocation.pageIndex].charStart
+        activateAudioSession()
+        tts.speak(chapterText: chapters[currentLocation.chapterIndex].text, from: offset)
+        showTTSBar()
+    }
+
+    private func handleTTSRange(_ range: NSRange) {
+        guard tts.isSpeaking || tts.isPaused else { return }
+        speakingRange = range
+        if let layout = layouts[currentLocation.chapterIndex] {
+            let targetPage = layout.pageIndex(containingCharOffset: range.location)
+            if targetPage != currentLocation.pageIndex {
+                let target = ReaderPageLocation(chapterIndex: currentLocation.chapterIndex, pageIndex: targetPage)
+                currentLocation = target
+                if let pageVC = makePageViewController(for: target), let pvc = pageViewController {
+                    pvc.setViewControllers([pageVC], direction: .forward, animated: false)
+                }
+                updateBarsContent()
+            }
+        }
+        refreshVisiblePages()
+    }
+
+    private func handleTTSChapterFinished() {
+        let nextChapter = currentLocation.chapterIndex + 1
+        if nextChapter < chapters.count {
+            jumpToChapter(nextChapter, pageIndex: 0, continueTTS: true)
+        } else {
+            tts.stop()
+            speakingRange = nil
+            hideTTSBar()
+            showToast("本书已朗读完")
+        }
+    }
+
+    private func showTTSBar() {
+        hideTTSBar()
+        let bar = UIView()
+        bar.backgroundColor = UIColor(hex: 0x1F1F22, alpha: 0.94)
+        bar.layer.cornerRadius = 22
+        let label = UILabel.make(text: "听书中 · \(book.title)", font: Fonts.regular(13), color: .white)
+        let toggle = UIButton(type: .system)
+        toggle.setImage(UIImage(systemName: "pause.fill"), for: .normal)
+        toggle.tintColor = .white
+        toggle.addTarget(self, action: #selector(handleTTSPlayPause), for: .touchUpInside)
+        let stop = UIButton(type: .system)
+        stop.setImage(UIImage(systemName: "xmark"), for: .normal)
+        stop.tintColor = .white
+        stop.addTarget(self, action: #selector(handleTTSStop), for: .touchUpInside)
+        bar.addSubviews(label, toggle, stop)
+        label.frame = CGRect(x: 16, y: 12, width: 190, height: 20)
+        toggle.frame = CGRect(x: 212, y: 10, width: 28, height: 24)
+        stop.frame = CGRect(x: 244, y: 10, width: 24, height: 24)
+        view.addSubview(bar)
+        ttsBar = bar
+        ttsBarLabel = label
+        ttsToggleButton = toggle
+        layoutBars()
+    }
+
+    private func updateTTSBar(playing: Bool) {
+        guard let button = ttsToggleButton else { return }
+        button.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill"), for: .normal)
+    }
+
+    private func hideTTSBar() {
+        ttsBar?.removeFromSuperview()
+        ttsBar = nil
+        ttsBarLabel = nil
+        ttsToggleButton = nil
+    }
+
+    @objc private func handleTTSPlayPause() {
+        tts.togglePause()
+        updateTTSBar(playing: !tts.isPaused && tts.isSpeaking)
+    }
+
+    @objc private func handleTTSStop() {
+        tts.stop()
+        speakingRange = nil
+        hideTTSBar()
+        refreshVisiblePages()
+    }
+
+    // MARK: - 阅读时长与进度
 
     private func startReadingTimer() {
         readingTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -210,17 +884,81 @@ final class ReaderViewController: UIViewController {
     }
 
     private func saveProgress() {
-        guard !chapters.isEmpty else { return }
+        guard !chapters.isEmpty,
+              let layout = layouts[currentLocation.chapterIndex],
+              currentLocation.pageIndex >= 0,
+              currentLocation.pageIndex < layout.pages.count else { return }
         lastProgressSave = Date()
+        let page = layout.pages[currentLocation.pageIndex]
         LibraryStore.shared.updateProgress(bookID: book.id,
-                                           chapterIndex: chapterIndex,
-                                           charOffset: 0)
+                                           chapterIndex: currentLocation.chapterIndex,
+                                           charOffset: page.charStart)
     }
 }
 
-extension ReaderViewController: UIGestureRecognizerDelegate {
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        true
+// MARK: - UIPageViewControllerDataSource / Delegate
+
+extension ReaderViewController: UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+
+    func pageViewController(_ pageViewController: UIPageViewController,
+                            viewControllerBefore viewController: UIViewController) -> UIViewController? {
+        guard let pageVC = viewController as? ReaderPageViewController else { return nil }
+        return pageBefore(pageVC.location)
+    }
+
+    func pageViewController(_ pageViewController: UIPageViewController,
+                            viewControllerAfter viewController: UIViewController) -> UIViewController? {
+        guard let pageVC = viewController as? ReaderPageViewController else { return nil }
+        return pageAfter(pageVC.location)
+    }
+
+    func pageViewController(_ pageViewController: UIPageViewController,
+                            didFinishAnimating finished: Bool,
+                            previousViewControllers: [UIViewController],
+                            transitionCompleted completed: Bool) {
+        guard completed,
+              let visible = pageViewController.viewControllers?.first as? ReaderPageViewController else { return }
+        currentLocation = visible.location
+        updateBarsContent()
+        saveProgress()
+        refreshVisiblePages()
+        prefetchNeighbors()
+    }
+
+    func pageViewController(_ pageViewController: UIPageViewController,
+                            spineLocationFor orientation: UIInterfaceOrientation) -> UIPageViewController.SpineLocation {
+        return .min
+    }
+}
+
+/// 底部工具栏按钮
+private final class ReaderToolButton: UIControl {
+
+    private let iconView = UIImageView()
+    private let label = UILabel.make(font: Fonts.regular(10), color: Theme.textSecondary, alignment: .center)
+
+    init(icon: String, title: String) {
+        super.init(frame: .zero)
+        iconView.image = UIImage(systemName: icon)
+        iconView.contentMode = .scaleAspectFit
+        iconView.tintColor = Theme.textSecondary
+        label.text = title
+        addSubviews(iconView, label)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(theme: ReaderTheme) {
+        iconView.tintColor = theme.secondaryText
+        label.textColor = theme.secondaryText
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = bounds.width
+        iconView.frame = CGRect(x: width / 2 - 11, y: 5, width: 22, height: 22)
+        label.frame = CGRect(x: 0, y: 29, width: width, height: 14)
     }
 }

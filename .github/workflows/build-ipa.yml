@@ -16,7 +16,7 @@ jobs:
   build-ipa:
     name: Build unsigned .ipa
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -101,10 +101,30 @@ jobs:
           xcrun simctl boot "iPhone 16" || true
           xcrun simctl bootstatus "iPhone 16" -b || true
           xcrun simctl install booted build-sim/Build/Products/Debug-iphonesimulator/WeixingReader.app
-          xcrun simctl launch booted com.weixing.reader || true
-          sleep 10
           mkdir -p screenshots
-          xcrun simctl io booted screenshot screenshots/01-home.png || true
+          shot() {
+            sleep "$1"
+            xcrun simctl io booted screenshot "screenshots/$2" || true
+          }
+          launch() {
+            xcrun simctl terminate booted com.weixing.reader >/dev/null 2>&1 || true
+            sleep 1
+            xcrun simctl launch booted com.weixing.reader "$@" || true
+          }
+          launch
+          shot 8 01-shelf.png
+          launch -uiTab 1
+          shot 6 02-discover.png
+          launch -uiTab 2
+          shot 6 03-ranking.png
+          launch -uiTab 3
+          shot 6 04-profile.png
+          launch -uiOpenReader
+          shot 12 05-reader.png
+          launch -uiOpenReader -uiOpenFontPanel
+          shot 12 06-reader-fonts.png
+          launch -uiOpenReader -uiOpenCatalog
+          shot 12 07-reader-catalog.png
 
       - name: Upload screenshots
         if: always()

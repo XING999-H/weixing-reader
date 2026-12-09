@@ -9,6 +9,32 @@ final class MainTabBarController: UITabBarController {
         configureViewControllers()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        handleLaunchArgumentsIfNeeded()
+    }
+
+    private var didHandleLaunchArguments = false
+
+    /// 供 CI 模拟器截图使用：-uiTab 0..3 切换页面，-uiOpenReader 直接打开阅读器
+    private func handleLaunchArgumentsIfNeeded() {
+        guard !didHandleLaunchArguments else { return }
+        didHandleLaunchArguments = true
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-uiTab"), index + 1 < arguments.count,
+           let tab = Int(arguments[index + 1]) {
+            selectedIndex = min(max(tab, 0), max((viewControllers?.count ?? 1) - 1, 0))
+        }
+        if arguments.contains("-uiOpenReader") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self,
+                      let book = LibraryStore.shared.shelfBooks.first else { return }
+                let reader = ReaderViewController(book: book)
+                (self.selectedViewController as? UINavigationController)?.pushViewController(reader, animated: false)
+            }
+        }
+    }
+
     private func configureTabBar() {
         tabBar.tintColor = Theme.green
         tabBar.unselectedItemTintColor = Theme.textTertiary
