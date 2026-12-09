@@ -11,7 +11,7 @@ struct ChineseVoice {
 }
 
 /// 基于 AVSpeechSynthesizer 的听书控制器
-final class TTSPlayer: NSObject {
+final class TTSPlayer: NSObject, @unchecked Sendable {
 
     private let synthesizer = AVSpeechSynthesizer()
     private var baseOffset: Int = 0

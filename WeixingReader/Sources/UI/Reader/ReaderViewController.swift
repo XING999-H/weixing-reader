@@ -851,9 +851,9 @@ final class ReaderViewController: UIViewController {
             self.refreshTTSBarRate()
             // 正在朗读时立刻应用新语速/音色
             if self.tts.isSpeaking || self.tts.isPaused {
-                if let layout = self.layouts[self.currentLocation.chapterIndex],
-                   self.currentLocation.pageIndex < layout.pages.count {
-                    let offset = self.layout.pages[self.currentLocation.pageIndex].charStart
+                if let currentLayout = self.layouts[self.currentLocation.chapterIndex],
+                   self.currentLocation.pageIndex < currentLayout.pages.count {
+                    let offset = currentLayout.pages[self.currentLocation.pageIndex].charStart
                     self.startSpeaking(chapterIndex: self.currentLocation.chapterIndex, from: offset)
                 }
             }
