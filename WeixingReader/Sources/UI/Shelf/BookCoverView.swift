@@ -51,8 +51,11 @@ final class BookCoverView: UIView {
         context.setFillColor(UIColor.black.withAlphaComponent(0.14).cgColor)
         context.fill(CGRect(x: 0, y: 0, width: max(width * 0.05, 2), height: height))
 
-        // 竖排书名
-        let fontSize = max(width * 0.155, 10)
+        // 竖排书名：根据书名长度自适应字号，保证长书名也能完整显示
+        let characterCount = max(book.title.count, 1)
+        let maxTitleHeight = height * 0.64
+        let fontByHeight = maxTitleHeight / (CGFloat(characterCount) * 1.24)
+        let fontSize = max(min(width * 0.17, fontByHeight), 8)
         let titleFont = UIFont(name: "PingFangSC-Semibold", size: fontSize)
             ?? UIFont.systemFont(ofSize: fontSize, weight: .semibold)
         let attributes: [NSAttributedString.Key: Any] = [
@@ -60,10 +63,11 @@ final class BookCoverView: UIView {
             .foregroundColor: UIColor.white.withAlphaComponent(0.96)
         ]
         let characters = Array(book.title)
-        let lineHeight = titleFont.lineHeight + 1.5
-        let maxCharacters = max(Int((height * 0.62) / lineHeight), 1)
-        var cursorY = height * 0.14
-        for character in characters.prefix(maxCharacters) {
+        let lineHeight = titleFont.lineHeight + max(1.0, fontSize * 0.06)
+        let titleTotalHeight = lineHeight * CGFloat(characters.count)
+        let titleAreaTop = height * 0.10
+        var cursorY = titleAreaTop + max((maxTitleHeight - titleTotalHeight) / 2, 0)
+        for character in characters {
             let string = String(character) as NSString
             let size = string.size(withAttributes: attributes)
             let drawPoint = CGPoint(x: (width - size.width) / 2 + width * 0.03, y: cursorY)

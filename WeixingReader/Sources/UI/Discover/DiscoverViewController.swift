@@ -427,21 +427,18 @@ final class DiscoverViewController: UIViewController {
     }
 
     private func openBook(_ book: Book) {
-        let reader = ReaderViewController(book: book)
-        navigationController?.pushViewController(reader, animated: true)
+        let detail = BookDetailViewController(book: book)
+        navigationController?.pushViewController(detail, animated: true)
     }
 
     @objc private func showSearch() {
-        showMessage("搜索功能将在后续版本开放。", title: "搜索")
+        let search = SearchViewController()
+        navigationController?.pushViewController(search, animated: true)
     }
 
     private func showCategory(_ category: String) {
-        let count = LibraryStore.shared.books(inCategory: category).count
-        if count > 0 {
-            showMessage("「\(category)」分类下共有 \(count) 本书，分类页正在制作中。", title: category)
-        } else {
-            showMessage("「\(category)」分类正在整理中。", title: category)
-        }
+        let categoryVC = CategoryViewController(category: category)
+        navigationController?.pushViewController(categoryVC, animated: true)
     }
 }
 

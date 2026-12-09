@@ -111,16 +111,22 @@ final class ShelfViewController: UIViewController {
     }
 
     private func presentImportPicker() {
-        showMessage("请到「我的 → 导入书籍」选择 TXT / EPUB 文件导入。", title: "导入书籍")
-    }
-
-    @objc private func showSearch() {
-        showMessage("搜索功能将在后续版本开放。", title: "搜索")
+        showMessage("请到「我的 → 导入书籍」选择 UTF-8 编码的 TXT 文件导入。", title: "导入书籍")
     }
 
     private func openBook(_ book: Book) {
+        let detail = BookDetailViewController(book: book)
+        navigationController?.pushViewController(detail, animated: true)
+    }
+
+    private func openReader(_ book: Book) {
         let reader = ReaderViewController(book: book)
         navigationController?.pushViewController(reader, animated: true)
+    }
+
+    @objc private func showSearch() {
+        let search = SearchViewController()
+        navigationController?.pushViewController(search, animated: true)
     }
 }
 
@@ -146,7 +152,7 @@ extension ShelfViewController: UICollectionViewDataSource, UICollectionViewDeleg
             if let book = continueBook {
                 cell.configure(with: book)
                 cell.onContinue = { [weak self] in
-                    self?.openBook(book)
+                    self?.openReader(book)
                 }
             }
             return cell
@@ -191,7 +197,7 @@ extension ShelfViewController: UICollectionViewDataSource, UICollectionViewDeleg
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         if hasContinueSection && indexPath.section == 0 {
-            if let book = continueBook { openBook(book) }
+            if let book = continueBook { openReader(book) }
             return
         }
         if indexPath.item < shelfBooks.count {

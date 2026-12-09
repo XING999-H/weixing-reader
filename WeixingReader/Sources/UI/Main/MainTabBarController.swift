@@ -33,6 +33,29 @@ final class MainTabBarController: UITabBarController {
                 (self.selectedViewController as? UINavigationController)?.pushViewController(reader, animated: false)
             }
         }
+        if arguments.contains("-uiOpenDetail") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self,
+                      let book = LibraryStore.shared.shelfBooks.first else { return }
+                let detail = BookDetailViewController(book: book)
+                (self.selectedViewController as? UINavigationController)?.pushViewController(detail, animated: false)
+            }
+        }
+        if arguments.contains("-uiOpenSearch") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self else { return }
+                let search = SearchViewController()
+                (self.selectedViewController as? UINavigationController)?.pushViewController(search, animated: false)
+            }
+        }
+        if let index = arguments.firstIndex(of: "-uiOpenCategory"), index + 1 < arguments.count {
+            let category = arguments[index + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self else { return }
+                let categoryVC = CategoryViewController(category: category)
+                (self.selectedViewController as? UINavigationController)?.pushViewController(categoryVC, animated: false)
+            }
+        }
     }
 
     private func configureTabBar() {

@@ -32,6 +32,7 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: ""
         SUPPORTS_MACCATALYST: NO
+        TARGETED_DEVICE_FAMILY: "1"
         SWIFT_EMIT_LOC_STRINGS: NO
 schemes:
   WeixingReader:

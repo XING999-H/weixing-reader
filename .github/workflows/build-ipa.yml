@@ -143,6 +143,18 @@ jobs:
           launch
           sleep 8
           xcrun simctl io booted screenshot screenshots/10-shelf-continue.png || true
+          echo "=== 书籍详情 ==="
+          launch -uiOpenDetail
+          sleep 10
+          xcrun simctl io booted screenshot screenshots/12-book-detail.png || true
+          echo "=== 搜索页 ==="
+          launch -uiTab 1 -uiOpenSearch
+          sleep 10
+          xcrun simctl io booted screenshot screenshots/13-search.png || true
+          echo "=== 分类页 ==="
+          launch -uiTab 1 -uiOpenCategory 历史小说
+          sleep 10
+          xcrun simctl io booted screenshot screenshots/14-category.png || true
 
           echo "=== 抓取崩溃日志与控制台 ==="
           xcrun simctl terminate booted com.weixing.reader >/dev/null 2>&1 || true

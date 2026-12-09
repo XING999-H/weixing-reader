@@ -51,6 +51,7 @@ final class ReaderViewController: UIViewController {
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         readingTimer?.invalidate()
         tts.stop()
     }
@@ -68,6 +69,18 @@ final class ReaderViewController: UIViewController {
         setupTTS()
         loadChapters()
         startReadingTimer()
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAppWillResignActive),
+                                               name: UIApplication.willResignActiveNotification,
+                                               object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAppWillResignActive),
+                                               name: UIApplication.willTerminateNotification,
+                                               object: nil)
+    }
+
+    @objc private func handleAppWillResignActive() {
+        saveProgress()
     }
 
     /// CI/本地调试用：-uiReaderSlide 强制平移动画，便于排查仿真翻页相关问题
@@ -133,6 +146,7 @@ final class ReaderViewController: UIViewController {
                                              pageIndex: layout.pageIndex(containingCharOffset: book.progress.charOffset))
         buildPageViewController(resetTo: currentLocation)
         updateBarsContent()
+        saveProgress()
         showToast("点击屏幕中间呼出阅读菜单")
         handleLaunchArgumentsForScreenshots()
     }

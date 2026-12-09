@@ -136,8 +136,8 @@ extension RankingViewController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let reader = ReaderViewController(book: books[indexPath.row])
-        navigationController?.pushViewController(reader, animated: true)
+        let detail = BookDetailViewController(book: books[indexPath.row])
+        navigationController?.pushViewController(detail, animated: true)
     }
 }
 
