@@ -15,25 +15,39 @@ concurrency:
 jobs:
   build-ipa:
     name: Build unsigned .ipa
-    runs-on: macos-15
+    # macos-26 = GitHub 新镜像（Xcode 26.x），机器池与 macos-15 不同，排队通常更快
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode 16.x (support iOS 14.2 deployment target)
+      - name: Show available Xcode versions
         run: |
           set -euo pipefail
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          xcodebuild -version || true
+          xcode-select -p
+
+      - name: Select best available Xcode
+        run: |
+          set -euo pipefail
+          # 依次尝试：Xcode 26.x / 16.x / 26.x 默认。选第一个存在的。
           selected=""
-          for v in 16.4 16.3 16.2 16.1 16.0; do
+          for v in 26.6 26.5 26.4 26.3 26.2 26.1.1 26.1 26.0.1 26.0 26 16.4 16.3 16.2 16.1 16.0; do
             if [ -d "/Applications/Xcode_${v}.app" ]; then
               sudo xcode-select -s "/Applications/Xcode_${v}.app"
               selected="$v"
               break
             fi
           done
-          echo "Selected Xcode: ${selected:-default}"
+          if [ -z "$selected" ] && [ -d "/Applications/Xcode.app" ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+            selected="default"
+          fi
+          echo "Selected Xcode: ${selected}"
           xcodebuild -version
+          xcodebuild -showsdks | head -n 30
 
       - name: Install XcodeGen
         run: |
@@ -93,12 +107,15 @@ jobs:
             -scheme WeixingReader \
             -configuration Debug \
             -sdk iphonesimulator \
-            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build-sim \
             CODE_SIGNING_ALLOWED=NO \
             build
-          xcrun simctl boot "iPhone 16" || true
-          xcrun simctl bootstatus "iPhone 16" -b || true
+          SIM_NAME=$(xcrun simctl list devices available | grep -Eo "iPhone 1[0-9]+( Pro Max| Plus| Pro)? \(" | head -n 1 | sed "s/ ($//")
+          if [ -z "$SIM_NAME" ]; then SIM_NAME=$(xcrun simctl list devices available | grep -Eo "iPhone[^(]*\(" | head -n 1 | sed "s/ *($//"); fi
+          echo "SIM_NAME=${SIM_NAME}"
+          xcrun simctl boot "$SIM_NAME" || true
+          xcrun simctl bootstatus "$SIM_NAME" -b || true
           xcrun simctl install booted build-sim/Build/Products/Debug-iphonesimulator/WeixingReader.app
           mkdir -p screenshots/diagnostics
           shot() {
