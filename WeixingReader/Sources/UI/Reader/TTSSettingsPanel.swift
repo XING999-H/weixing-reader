@@ -17,8 +17,8 @@ final class TTSSettingsPanel: UIViewController {
     private let voiceTitle = UILabel.make(text: "音色", font: Fonts.regular(14), color: Theme.textSecondary)
     private let voiceStack = UIStackView()
     private var voiceButtons: [UIButton] = []
-    /// 可选音色（本机中文语音）
-    private var voices: [ChineseVoice] = []
+    /// 按钮 tag → 音色偏好值（auto / systemFemale / systemMale）
+    private var buttonPreferences: [Int: String] = [:]
 
     private static let rateSteps: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0]
 
@@ -52,8 +52,8 @@ final class TTSSettingsPanel: UIViewController {
         rateSlider.maximumValue = Float(Self.rateSteps.count - 1)
         rateSlider.isContinuous = true
         rateSlider.minimumTrackTintColor = Theme.green
-        if let idx = Self.rateSteps.firstIndex(where: { abs($0 - settings.speechRate) < 0.01 }) {
-            rateSlider.value = Float(idx)
+        if let index = Self.rateSteps.firstIndex(where: { abs($0 - settings.speechRate) < 0.01 }) {
+            rateSlider.value = Float(index)
         } else {
             rateSlider.value = 2
         }
@@ -67,77 +67,85 @@ final class TTSSettingsPanel: UIViewController {
         updateRateLabel()
     }
 
-    private func buildVoiceButtons() {
-        voices = TTSPlayer.availableChineseVoices()
-        if voices.isEmpty {
-            voices = [ChineseVoice(identifier: "", name: "系统中文语音", gender: "female", quality: "standard")]
-        }
-        var picks: [ChineseVoice] = []
-        // 女声 / 男声各取前 2 个（优先高质量音色）
-        let females = voices.filter { $0.gender == "female" }
-        let males = voices.filter { $0.gender == "male" }
-        picks.append(contentsOf: females.prefix(2))
-        picks.append(contentsOf: males.prefix(2))
-        if picks.isEmpty { picks = Array(voices.prefix(2)) }
+    // MARK: - 音色
 
-        voiceButtons = picks.enumerated().map { index, voice in
-            let button = UIButton(type: .system)
-            let label = "\(voice.name)（\(voice.gender == "female" ? "女声" : "男声"))"
-            button.setTitle(label, for: .normal)
-            button.titleLabel?.font = Fonts.regular(14)
-            button.tag = index
-            button.layer.cornerRadius = 8
-            button.layer.borderWidth = 0.5
-            button.contentHorizontalAlignment = .left
-            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-            button.addTarget(self, action: #selector(handleVoiceTap(_:)), for: .touchUpInside)
-            voiceStack.addArrangedSubview(button)
-            button.heightAnchor.constraint(equalToConstant: 42).isActive = true
-            return button
+    private func buildVoiceButtons() {
+        let voices = TTSPlayer.availableChineseVoices()
+        var picks: [ChineseVoice] = []
+        if voices.isEmpty {
+            picks = [ChineseVoice(identifier: "", name: "系统中文语音", gender: "female", quality: "standard")]
+        } else {
+            // 女声 / 男声各取前 2 个（优先高质量音色）
+            picks.append(contentsOf: voices.filter { $0.gender == "female" }.prefix(2))
+            picks.append(contentsOf: voices.filter { $0.gender == "male" }.prefix(2))
+            if picks.isEmpty { picks = Array(voices.prefix(2)) }
         }
-        // 额外：默认开关（跟随偏好而不是具体音色）
-        let autoButton = UIButton(type: .system)
-        autoButton.setTitle("自动选择（推荐）", for: .normal)
-        autoButton.titleLabel?.font = Fonts.regular(14)
-        autoButton.tag = 999
-        autoButton.layer.cornerRadius = 8
-        autoButton.layer.borderWidth = 0.5
-        autoButton.contentHorizontalAlignment = .left
-        autoButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-        autoButton.addTarget(self, action: #selector(handleVoiceTap(_:)), for: .touchUpInside)
-        autoButton.heightAnchor.constraint(equalToConstant: 42).isActive = true
+
+        buttonPreferences.removeAll()
+        voiceButtons.removeAll()
+
+        for (index, voice) in picks.enumerated() {
+            let button = makeVoiceButton(title: "\(voice.name)（\(voice.gender == "female" ? "女声" : "男声")）",
+                                         tag: index)
+            buttonPreferences[index] = voice.gender == "female" ? "systemFemale" : "systemMale"
+            voiceStack.addArrangedSubview(button)
+            voiceButtons.append(button)
+        }
+
+        let autoButton = makeVoiceButton(title: "自动选择（推荐）", tag: 999)
+        buttonPreferences[999] = "auto"
         voiceStack.insertArrangedSubview(autoButton, at: 0)
         voiceButtons.insert(autoButton, at: 0)
+
         refreshVoiceSelection()
     }
 
+    private func makeVoiceButton(title: String, tag: Int) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.titleLabel?.font = Fonts.regular(14)
+        button.tag = tag
+        button.layer.cornerRadius = 8
+        button.layer.borderWidth = 0.5
+        button.contentHorizontalAlignment = .left
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        button.addTarget(self, action: #selector(handleVoiceTap(_:)), for: .touchUpInside)
+        button.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        return button
+    }
+
     private func refreshVoiceSelection() {
+        let current = settings.speechVoice
+        var highlighted = false
         for button in voiceButtons {
-            button.layer.borderColor = Theme.divider.cgColor
-            button.backgroundColor = .white
-            button.setTitleColor(Theme.textPrimary, for: .normal)
-        }
-        let target = settings.speechVoice == "systemMale" ? "男声" : "女声"
-        let isAuto = settings.speechVoice != "systemMale" && settings.speechVoice != "systemFemale"
-        for button in voiceButtons {
-            if isAuto && button.tag == 999 {
-                button.layer.borderColor = Theme.green.cgColor
-                button.backgroundColor = Theme.lightGreen
-                button.setTitleColor(Theme.green, for: .normal)
-            } else if !isAuto, button.tag != 999,
-                      let title = button.title(for: .normal), title.contains(target) {
-                button.layer.borderColor = Theme.green.cgColor
-                button.backgroundColor = Theme.lightGreen
-                button.setTitleColor(Theme.green, for: .normal)
-                break
+            let preference = buttonPreferences[button.tag] ?? "auto"
+            var selected = (preference == current)
+            if selected && preference != "auto" && highlighted {
+                selected = false
             }
+            if selected && preference != "auto" {
+                highlighted = true
+            }
+            button.layer.borderColor = (selected ? Theme.green : Theme.divider).cgColor
+            button.backgroundColor = selected ? Theme.lightGreen : .white
+            button.setTitleColor(selected ? Theme.green : Theme.textPrimary, for: .normal)
+        }
+        // 偏好值没有对应按钮时（例如旧数据），默认高亮「自动选择」
+        if !highlighted, let auto = voiceButtons.first(where: { $0.tag == 999 }) {
+            auto.layer.borderColor = Theme.green.cgColor
+            auto.backgroundColor = Theme.lightGreen
+            auto.setTitleColor(Theme.green, for: .normal)
         }
     }
+
+    // MARK: - 布局
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let width = view.bounds.width
-        let sheetHeight: CGFloat = 44 + 30 + 70 + 30 + CGFloat(voiceButtons.count) * 52 + 40
+        let safeBottom = view.safeAreaInsets.bottom
+        let voiceAreaHeight = CGFloat(voiceButtons.count) * 52
+        let sheetHeight = 158 + voiceAreaHeight + safeBottom + 20
         sheet.frame = CGRect(x: 0, y: view.bounds.height - sheetHeight, width: width, height: sheetHeight)
 
         titleLabel.frame = CGRect(x: 20, y: 18, width: width - 80, height: 24)
@@ -148,22 +156,23 @@ final class TTSSettingsPanel: UIViewController {
         rateSlider.frame = CGRect(x: 20, y: 84, width: width - 40, height: 32)
 
         voiceTitle.frame = CGRect(x: 20, y: 130, width: 60, height: 20)
-        voiceStack.frame = CGRect(x: 20, y: 158, width: width - 40,
-                                  height: CGFloat(voiceButtons.count) * 52)
+        voiceStack.frame = CGRect(x: 20, y: 158, width: width - 40, height: voiceAreaHeight)
     }
+
+    // MARK: - 动作
 
     private func updateRateLabel() {
-        rateValueLabel.text = formatRate(settings.speechRate)
+        rateValueLabel.text = Self.formatRate(settings.speechRate)
     }
 
-    private func formatRate(_ rate: Float) -> String {
+    static func formatRate(_ rate: Float) -> String {
         if abs(rate - rate.rounded()) < 0.01 {
             return String(format: "%.1fx", rate)
         }
-        return String(format: "%.2fx", rate).replacingOccurrences(of: "0x", with: "x")
+        return String(format: "%.2fx", rate)
     }
 
-    private func handleBackgroundTap(_ gesture: UITapGestureRecognizer) {
+    @objc private func handleBackgroundTap(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: view)
         if !sheet.frame.contains(point) {
             handleClose()
@@ -176,28 +185,16 @@ final class TTSSettingsPanel: UIViewController {
     }
 
     @objc private func handleRateChanged() {
-        let idx = Int(rateSlider.value.rounded())
-        let clamped = min(max(idx, 0), Self.rateSteps.count - 1)
+        let index = Int(rateSlider.value.rounded())
+        let clamped = min(max(index, 0), Self.rateSteps.count - 1)
         settings.speechRate = Self.rateSteps[clamped]
         updateRateLabel()
         onChanged?(settings)
     }
 
     @objc private func handleVoiceTap(_ sender: UIButton) {
-        if sender.tag == 999 {
-            settings.speechVoice = "auto"
-        } else if let title = sender.title(for: .normal) {
-            settings.speechVoice = title.contains("男声") ? "systemMale" : "systemFemale"
-        }
-        // 重新排布选中态
-        for button in voiceButtons {
-            button.layer.borderColor = Theme.divider.cgColor
-            button.backgroundColor = .white
-            button.setTitleColor(Theme.textPrimary, for: .normal)
-        }
-        sender.layer.borderColor = Theme.green.cgColor
-        sender.backgroundColor = Theme.lightGreen
-        sender.setTitleColor(Theme.green, for: .normal)
+        settings.speechVoice = buttonPreferences[sender.tag] ?? "auto"
+        refreshVoiceSelection()
         onChanged?(settings)
     }
 }
