@@ -1,6 +1,8 @@
 import Foundation
 import AVFoundation
 
+#if canImport(SherpaOnnx)
+
 /// 离线神经网络语音合成（基于 sherpa-onnx 的 VITS/Piper 中文模型）
 ///
 /// 模型文件不随源码库分发，需放在 App Bundle 的 TTSModels/ 目录下：
@@ -50,7 +52,7 @@ final class LocalTTS {
 
     /// 模型是否已随 App 打包
     static func isModelBundled(_ voice: Voice) -> Bool {
-        #if canImport(SherpaOnnx)
+
         let name = voice.modelName
         if Bundle.main.path(forResource: name, ofType: "onnx", inDirectory: "TTSModels/\(voice.directory)") != nil {
             return true
@@ -63,20 +65,19 @@ final class LocalTTS {
         return false
         #else
         return false
-        #endif
+
     }
 
     var isAvailable: Bool {
-        #if canImport(SherpaOnnx)
+
         return Voice.all.contains { LocalTTS.isModelBundled($0) }
         #else
         return false
-        #endif
+
     }
 
     // MARK: - 引擎
 
-    #if canImport(SherpaOnnx)
     private func makeEngine(for voice: Voice) -> SherpaOnnxOfflineTtsWrapper? {
         guard let dir = ttsModelDirectory(for: voice) else {
             return nil
@@ -131,7 +132,6 @@ final class LocalTTS {
         }
         return paths.joined(separator: ",")
     }
-    #endif
 
     // MARK: - 播放
 
@@ -142,7 +142,7 @@ final class LocalTTS {
                rate: Float,
                onProgress: @escaping (NSRange) -> Void,
                onFinished: @escaping () -> Void) -> Bool {
-        #if canImport(SherpaOnnx)
+
         guard let voice = Voice.named(voiceID), LocalTTS.isModelBundled(voice) else {
             return false
         }
@@ -164,10 +164,9 @@ final class LocalTTS {
         return true
         #else
         return false
-        #endif
+
     }
 
-    #if canImport(SherpaOnnx)
     private func playPCM(Float32Samples samples: [Float], sampleRate: Int) {
         audioQueue.async { [weak self] in
             guard let self = self else { return }
@@ -213,7 +212,6 @@ final class LocalTTS {
             player.play()
         }
     }
-    #endif
 
     func pause() {
         playerNode?.pause()
@@ -237,3 +235,27 @@ final class LocalTTS {
         audioEngine = nil
     }
 }
+#else
+
+/// 未集成 sherpa-onnx 时的空实现（回退到系统语音）
+final class LocalTTS {
+    struct Voice {
+        let id: String
+        let displayName: String
+        static let all: [Voice] = []
+        static func named(_ id: String) -> Voice? { nil }
+    }
+    static let shared = LocalTTS()
+    private init() {}
+    var isAvailable: Bool { false }
+    static func isModelBundled(_ voice: Voice) -> Bool { false }
+    @discardableResult
+    func speak(text: String, voiceID: String, rate: Float,
+               onProgress: @escaping (NSRange) -> Void,
+               onFinished: @escaping () -> Void) -> Bool { false }
+    func pause() {}
+    func resume() {}
+    func stop() {}
+}
+
+#endif
