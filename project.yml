@@ -1,0 +1,44 @@
+name: WeixingReader
+options:
+  bundleIdPrefix: com.weixing
+  deploymentTarget:
+    iOS: "14.2"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "14.2"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_TEAM: ""
+targets:
+  WeixingReader:
+    type: application
+    platform: iOS
+    deploymentTarget: "14.2"
+    sources:
+      - path: WeixingReader/Sources
+      - path: WeixingReader/Resources/Assets.xcassets
+      - path: WeixingReader/Resources/Books
+        type: folder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.weixing.reader
+        PRODUCT_NAME: WeixingReader
+        INFOPLIST_FILE: WeixingReader/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        SUPPORTS_MACCATALYST: NO
+        SWIFT_EMIT_LOC_STRINGS: NO
+schemes:
+  WeixingReader:
+    build:
+      targets:
+        WeixingReader: all
+    run:
+      config: Debug
+    archive:
+      config: Release

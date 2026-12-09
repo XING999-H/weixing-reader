@@ -1,0 +1,215 @@
+import Foundation
+import UIKit
+
+enum BookSource: String, Codable {
+    case bundled
+    case imported
+}
+
+struct ReadingProgress: Codable, Equatable {
+    var chapterIndex: Int = 0
+    var charOffset: Int = 0
+    var updatedAt: Date = Date()
+}
+
+struct Book: Codable, Equatable {
+    let id: String
+    var title: String
+    var author: String
+    var intro: String
+    var category: String
+    var coverHue: Double
+    var source: BookSource
+    var fileName: String
+    var charCount: Int
+    var chapterCount: Int
+    var featured: Bool
+    var progress: ReadingProgress
+    var addedAt: Date
+    var lastReadAt: Date?
+    var finished: Bool
+
+    init(id: String,
+         title: String,
+         author: String,
+         intro: String,
+         category: String,
+         coverHue: Double,
+         source: BookSource,
+         fileName: String,
+         charCount: Int,
+         chapterCount: Int,
+         featured: Bool = false) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.intro = intro
+        self.category = category
+        self.coverHue = coverHue
+        self.source = source
+        self.fileName = fileName
+        self.charCount = charCount
+        self.chapterCount = chapterCount
+        self.featured = featured
+        self.progress = ReadingProgress()
+        self.addedAt = Date()
+        self.lastReadAt = nil
+        self.finished = false
+    }
+
+    var hasProgress: Bool {
+        progress.chapterIndex > 0 || progress.charOffset > 0
+    }
+
+    var progressPercent: Double {
+        guard chapterCount > 0 else { return 0 }
+        let chapterPart = Double(progress.chapterIndex) / Double(chapterCount)
+        return min(max(chapterPart, 0), 1)
+    }
+
+    var readingTimeText: String {
+        let chars = max(charCount, 1)
+        let hours = Double(chars) / 30000.0
+        if hours >= 10 { return String(format: "%.1f 小时可读完", hours) }
+        if hours >= 1 { return String(format: "%.1f 小时可读完", hours) }
+        return "\(max(Int(hours * 60), 5)) 分钟可读完"
+    }
+
+    static func == (lhs: Book, rhs: Book) -> Bool {
+        lhs.id == rhs.id && lhs.progress == rhs.progress && lhs.lastReadAt == rhs.lastReadAt && lhs.finished == rhs.finished
+    }
+}
+
+struct Highlight: Codable, Identifiable, Equatable {
+    let id: UUID
+    let bookID: String
+    var chapterIndex: Int
+    var start: Int
+    var end: Int
+    var colorIndex: Int
+    var note: String?
+    var text: String
+    var createdAt: Date
+
+    init(bookID: String, chapterIndex: Int, start: Int, end: Int, colorIndex: Int, note: String?, text: String) {
+        self.id = UUID()
+        self.bookID = bookID
+        self.chapterIndex = chapterIndex
+        self.start = start
+        self.end = end
+        self.colorIndex = colorIndex
+        self.note = note
+        self.text = text
+        self.createdAt = Date()
+    }
+}
+
+struct Bookmark: Codable, Identifiable, Equatable {
+    let id: UUID
+    let bookID: String
+    var chapterIndex: Int
+    var charOffset: Int
+    var chapterTitle: String
+    var excerpt: String
+    var createdAt: Date
+
+    init(bookID: String, chapterIndex: Int, charOffset: Int, chapterTitle: String, excerpt: String) {
+        self.id = UUID()
+        self.bookID = bookID
+        self.chapterIndex = chapterIndex
+        self.charOffset = charOffset
+        self.chapterTitle = chapterTitle
+        self.excerpt = excerpt
+        self.createdAt = Date()
+    }
+}
+
+struct ReadingStats: Codable {
+    var totalSeconds: Double = 0
+    var readingDays: Set<String> = []
+    var dailySeconds: [String: Double] = [:]
+
+    var totalMinutes: Int { Int(totalSeconds / 60.0) }
+    var dayCount: Int { readingDays.count }
+
+    var totalTimeText: String {
+        if totalSeconds < 60 { return "0 分钟" }
+        let minutes = Int(totalSeconds / 60.0)
+        if minutes < 60 { return "\(minutes) 分钟" }
+        return String(format: "%.1f 小时", Double(minutes) / 60.0)
+    }
+
+    mutating func addReading(seconds: Double, date: Date = Date()) {
+        guard seconds > 0 else { return }
+        totalSeconds += seconds
+        let key = ReadingStats.dayKey(for: date)
+        readingDays.insert(key)
+        dailySeconds[key, default: 0] += seconds
+    }
+
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    static func dayKey(for date: Date) -> String {
+        dayFormatter.string(from: date)
+    }
+}
+
+enum ReaderFontFamily: String, Codable, CaseIterable {
+    case system
+    case songti
+    case kaiti
+    case yuanti
+
+    var displayName: String {
+        switch self {
+        case .system: return "系统"
+        case .songti: return "宋体"
+        case .kaiti: return "楷体"
+        case .yuanti: return "圆体"
+        }
+    }
+
+    var fontName: String? {
+        switch self {
+        case .system: return nil
+        case .songti: return "Songti SC"
+        case .kaiti: return "Kaiti SC"
+        case .yuanti: return "Yuanti SC"
+        }
+    }
+}
+
+enum PageTurnMode: String, Codable, CaseIterable {
+    case curl
+    case slide
+    case scroll
+
+    var displayName: String {
+        switch self {
+        case .curl: return "仿真"
+        case .slide: return "平移"
+        case .scroll: return "上下"
+        }
+    }
+}
+
+struct ReaderSettings: Codable {
+    var fontSize: CGFloat = 19
+    var fontFamily: ReaderFontFamily = .system
+    var lineSpacing: CGFloat = 8
+    var paragraphSpacing: CGFloat = 12
+    var themeIndex: Int = 1
+    var pageTurnMode: PageTurnMode = .curl
+
+    func font() -> UIFont {
+        let size = fontSize
+        if let name = fontFamily.fontName, let font = UIFont(name: name, size: size) {
+            return font
+        }
+        return UIFont.systemFont(ofSize: size, weight: .regular)
+    }
+}

@@ -1,0 +1,115 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    name: Build unsigned .ipa
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16.x (support iOS 14.2 deployment target)
+        run: |
+          set -euo pipefail
+          selected=""
+          for v in 16.4 16.3 16.2 16.1 16.0; do
+            if [ -d "/Applications/Xcode_${v}.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_${v}.app"
+              selected="$v"
+              break
+            fi
+          done
+          echo "Selected Xcode: ${selected:-default}"
+          xcodebuild -version
+          xcodebuild -showsdks | sed -n '1,20p'
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build unsigned device app
+        run: |
+          set -o pipefail
+          if command -v xcbeautify >/dev/null 2>&1; then
+            xcodebuild \
+              -project WeixingReader.xcodeproj \
+              -scheme WeixingReader \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build | xcbeautify
+          else
+            xcodebuild \
+              -project WeixingReader.xcodeproj \
+              -scheme WeixingReader \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
+          fi
+
+      - name: Package unsigned IPA
+        run: bash scripts/make_ipa.sh
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WeixingReader-unsigned-ipa
+          path: dist/*.ipa
+          if-no-files-found: error
+
+      - name: Simulator smoke test + screenshots
+        continue-on-error: true
+        run: |
+          set -x
+          xcodebuild \
+            -project WeixingReader.xcodeproj \
+            -scheme WeixingReader \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          xcrun simctl boot "iPhone 16" || true
+          xcrun simctl bootstatus "iPhone 16" -b || true
+          xcrun simctl install booted build-sim/Build/Products/Debug-iphonesimulator/WeixingReader.app
+          xcrun simctl launch booted com.weixing.reader || true
+          sleep 10
+          mkdir -p screenshots
+          xcrun simctl io booted screenshot screenshots/01-home.png || true
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screenshots
+          path: screenshots/*.png
+          if-no-files-found: ignore

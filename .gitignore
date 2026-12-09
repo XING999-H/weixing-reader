@@ -1,0 +1,21 @@
+# 构建产物
+build/
+build-sim/
+dist/
+screenshots/
+*.ipa
+*.xcarchive
+*.xcuserstate
+xcuserdata/
+DerivedData/
+
+# 密钥（GitHub Token 等，绝不提交）
+_private/
+
+# 资源整理脚本的临时数据（体积大，不提交）
+Tools/
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+*.log
