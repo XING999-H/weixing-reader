@@ -380,9 +380,9 @@ final class ReaderViewController: UIViewController {
 
         let tools: [(String, String, Selector)] = [
             ("list.bullet", "目录", #selector(handleCatalogTap)),
-            ("slider.horizontal.3", "进度", #selector(handleProgressTap)),
+            ("circle.lefthalf.fill", "翻页", #selector(handleTurnModeTap)),
             ("headphones", "听书", #selector(handleTTSTap)),
-            ("note.text", "笔记", #selector(handleNotesTap)),
+            ("play.circle", "自动", #selector(handleAutoReadTap)),
             ("textformat.size", "字体", #selector(handleFontTap))
         ]
         for tool in tools {
@@ -418,7 +418,8 @@ final class ReaderViewController: UIViewController {
         titleLabel.frame = CGRect(x: 56, y: safeTop + 12, width: width - 112, height: 24)
         bookmarkButton.frame = CGRect(x: width - 44, y: safeTop + 10, width: 32, height: 32)
         bottomBar.frame = CGRect(x: 0, y: height - safeBottom - 56, width: width, height: safeBottom + 56)
-        let toolWidth = width / 5
+        let toolCount = CGFloat(max(bottomBar.subviews.count, 1))
+        let toolWidth = width / toolCount
         for (index, subview) in bottomBar.subviews.enumerated() {
             subview.frame = CGRect(x: CGFloat(index) * toolWidth, y: (56 - 44) / 2, width: toolWidth, height: 44)
         }
@@ -751,6 +752,80 @@ final class ReaderViewController: UIViewController {
     }
 
     @objc private func handleMoreTap() {
+    // MARK: - 自动阅读
+
+    private var autoReadTimer: Timer?
+    private var autoReadInterval: TimeInterval = 8
+
+    /// 自动阅读：按固定间隔自动翻页
+    @objc private func handleAutoReadTap() {
+        if autoReadTimer != nil {
+            stopAutoRead()
+            showToast("已停止自动阅读")
+            return
+        }
+        // 让用户选择间隔
+        let sheet = UIAlertController(title: "自动阅读", message: "选择每页停留时间", preferredStyle: .actionSheet)
+        let options: [(String, TimeInterval)] = [("5 秒", 5), ("8 秒", 8), ("12 秒", 12), ("20 秒", 20)]
+        for (title, interval) in options {
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                self?.startAutoRead(interval: interval)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = bottomBar.subviews.last
+            pop.sourceRect = bottomBar.subviews.last?.bounds ?? .zero
+        }
+        present(sheet, animated: true)
+    }
+
+    private func startAutoRead(interval: TimeInterval) {
+        stopAutoRead()
+        autoReadInterval = interval
+        setBarsVisible(false)
+        autoReadTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            self?.autoReadTick()
+        }
+        showToast("自动阅读中 · 每 \(Int(interval)) 秒翻页")
+    }
+
+    private func stopAutoRead() {
+        autoReadTimer?.invalidate()
+        autoReadTimer = nil
+    }
+
+    private func autoReadTick() {
+        guard let layout = layouts[currentLocation.chapterIndex] else { return }
+        let nextPage = currentLocation.pageIndex + 1
+        if nextPage < layout.pages.count {
+            let target = ReaderPageLocation(chapterIndex: currentLocation.chapterIndex, pageIndex: nextPage)
+            currentLocation = target
+            if let pageVC = makePageViewController(for: target), let pvc = pageViewController {
+                pvc.setViewControllers([pageVC], direction: .forward, animated: true)
+            }
+            updateBarsContent()
+            saveProgress()
+        } else {
+            // 本章读完，进入下一章
+            let nextChapter = currentLocation.chapterIndex + 1
+            if nextChapter < chapters.count {
+                jumpToChapter(nextChapter, pageIndex: 0, continueTTS: false)
+            } else {
+                stopAutoRead()
+                showToast("本书已读完")
+            }
+        }
+    }
+
+    /// 切换翻页方式（仿真翻页 / 左右平移）
+    @objc private func handleTurnModeTap() {
+        settings.pageTurnMode = (settings.pageTurnMode == .curl) ? .slide : .curl
+        LibraryStore.shared.updateSettings { $0.pageTurnMode = self.settings.pageTurnMode }
+        buildPageViewController(resetTo: currentLocation)
+        showToast(settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移")
+    }
+
     @objc private func handleFontTap() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "书籍详情", style: .default) { [weak self] _ in
@@ -774,23 +849,17 @@ final class ReaderViewController: UIViewController {
         panel.onSettingsChanged = { [weak self] newSettings in
             self?.apply(settings: newSettings)
         // 底部工具行：目录 / 翻页 / 字体 / 听书 / 更多
+        // 底部工具行：目录/进度/翻页/听书/笔记/字体
+        // 底部工具行：目录/翻页/听书/自动/字体
         panel.onToolTap = { [weak self] index in
             guard let self = self else { return }
             self.dismissOverlays()
             switch index {
-            case 0:  // 目录
-                self.handleCatalogTap()
-            case 1:  // 翻页模式切换
-                self.settings.pageTurnMode = (self.settings.pageTurnMode == .curl) ? .slide : .curl
-                LibraryStore.shared.updateSettings { $0.pageTurnMode = self.settings.pageTurnMode }
-                self.buildPageViewController(resetTo: self.currentLocation)
-                self.showToast(self.settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移")
-            case 2:  // 字体：重新打开字体面板
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.handleFontTap() }
-            case 3:  // 听书
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.handleTTSOptionsTap() }
-            default: // 更多
-                self.handleMoreTap()
+            case 0: self.handleCatalogTap()
+            case 1: self.handleTurnModeTap()
+            case 2: self.handleTTSOptionsTap()
+            case 3: self.handleAutoReadTap()
+            default: DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.handleFontTap() }
             }
         }
         }

@@ -513,9 +513,9 @@ final class ReaderFontPanel: UIView {
         let tools: [(String, String, Selector)] = [
             ("list.bullet", "目录", #selector(handleToolCatalog)),
             ("circle.lefthalf.fill", "翻页", #selector(handleToolTurn)),
-            ("textformat.size", "字体", #selector(handleToolFont)),
             ("headphones", "听书", #selector(handleToolTTS)),
-            ("ellipsis", "更多", #selector(handleToolMore))
+            ("play.circle", "自动", #selector(handleToolAuto)),
+            ("textformat.size", "字体", #selector(handleToolFont))
         ]
         for tool in tools {
             let button = ReaderToolButton(icon: tool.0, title: tool.1)
@@ -662,9 +662,12 @@ final class ReaderFontPanel: UIView {
     }
 
     @objc private func handleToolCatalog() { onToolTap?(0) }
+    @objc private func handleToolProgress() { onToolTap?(1) }
     @objc private func handleToolTurn() { onToolTap?(1) }
-    @objc private func handleToolFont() { onToolTap?(2) }
-    @objc private func handleToolTTS() { onToolTap?(3) }
+    @objc private func handleToolAuto() { onToolTap?(3) }
+    @objc private func handleToolFont() { onToolTap?(4) }
+    @objc private func handleToolNotes() { onToolTap?(4) }
+    @objc private func handleToolTTS() { onToolTap?(2) }
     @objc private func handleToolMore() { onToolTap?(4) }
 }
 
