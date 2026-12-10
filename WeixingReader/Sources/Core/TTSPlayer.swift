@@ -97,6 +97,16 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
                 self.fallbackToLocalOrSystem()
             }
         }
+
+        // 在线语音：把正在朗读的字符范围回传给 UI（原文实时高亮）
+        RemoteTTS.shared.onCharRange = { [weak self] range in
+            DispatchQueue.main.async {
+                guard let self = self, self.isActive, self.currentEngine == .remote else { return }
+                let absolute = NSRange(location: self.baseOffset + range.location,
+                                       length: range.length)
+                self.onRange?(absolute)
+            }
+        }
     }
 
     deinit {

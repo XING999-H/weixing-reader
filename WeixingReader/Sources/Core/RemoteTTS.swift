@@ -39,9 +39,43 @@ final class RemoteTTS: NSObject {
     private var isPlaying = false
     private var isPaused = false
 
+    /// 计算每句在原文中的 UTF-16 起始偏移
+    static func sentenceOffsets(in text: String, sentences: [String]) -> [Int] {
+        var offsets: [Int] = []
+        var searchStart = text.startIndex
+        for sentence in sentences {
+            // 跳过空白
+            while searchStart < text.endIndex,
+                  text[searchStart].isWhitespace {
+                searchStart = text.index(after: searchStart)
+            }
+            guard searchStart < text.endIndex else {
+                offsets.append(text.utf16.count)
+                continue
+            }
+            // 找到该句在原文中的位置（去掉首尾空白后匹配）
+            let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let range = text.range(of: trimmed, range: searchStart..<text.endIndex) {
+                let offset = text.utf16.distance(from: text.utf16.startIndex, to: range.lowerBound)
+                offsets.append(offset)
+                searchStart = range.upperBound
+            } else {
+                // 匹配失败：用累加估算
+                let prev = offsets.last ?? 0
+                let prevLen = offsets.isEmpty ? 0 : (sentences[max(0, offsets.count - 1)].utf16.count)
+                offsets.append(prev + prevLen)
+            }
+        }
+        return offsets
+    }
+
     // MARK: - 朗读会话状态（全部只属于一次 speak）
 
     private var sentences: [String] = []
+    /// 每句在原文中的起始偏移
+    private var sentenceOffsets: [Int] = []
+    /// 本次朗读的原文（用于计算偏移）
+    private var sourceText: String = ""
     private var cache: [Int: Data] = [:]
     private var inflight: Set<Int> = []
     private var retryCount: [Int: Int] = [:]
@@ -56,6 +90,8 @@ final class RemoteTTS: NSObject {
     var onFallback: (() -> Void)?
     /// (当前句索引, 总句数)
     var onSentenceIndex: ((Int, Int) -> Void)?
+    /// 正在朗读的句子在原文中的字符范围（用于原文实时高亮）
+    var onCharRange: ((NSRange) -> Void)?
 
     // MARK: - 可用性探测
 
@@ -138,6 +174,36 @@ final class RemoteTTS: NSObject {
         return result
     }
 
+    /// 计算每句在原文中的 UTF-16 起始偏移
+    static func sentenceOffsets(in text: String, sentences: [String]) -> [Int] {
+        var offsets: [Int] = []
+        var searchStart = text.startIndex
+        for sentence in sentences {
+            // 跳过空白
+            while searchStart < text.endIndex,
+                  text[searchStart].isWhitespace {
+                searchStart = text.index(after: searchStart)
+            }
+            guard searchStart < text.endIndex else {
+                offsets.append(text.utf16.count)
+                continue
+            }
+            // 找到该句在原文中的位置（去掉首尾空白后匹配）
+            let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let range = text.range(of: trimmed, range: searchStart..<text.endIndex) {
+                let offset = text.utf16.distance(from: text.utf16.startIndex, to: range.lowerBound)
+                offsets.append(offset)
+                searchStart = range.upperBound
+            } else {
+                // 匹配失败：用累加估算
+                let prev = offsets.last ?? 0
+                let prevLen = offsets.isEmpty ? 0 : (sentences[max(0, offsets.count - 1)].utf16.count)
+                offsets.append(prev + prevLen)
+            }
+        }
+        return offsets
+    }
+
     // MARK: - 朗读
 
     @discardableResult
@@ -146,7 +212,9 @@ final class RemoteTTS: NSObject {
         session += 1
         let mySession = session
 
+        sourceText = text
         sentences = RemoteTTS.splitSentences(text)
+        sentenceOffsets = RemoteTTS.sentenceOffsets(in: text, sentences: sentences)
         guard !sentences.isEmpty else { return false }
 
         sessionVoice = voiceID
@@ -288,6 +356,12 @@ final class RemoteTTS: NSObject {
             p.play()
             AppLog.tts("[TTS] play[\(index)]/\(sentences.count)")
             onSentenceIndex?(index, sentences.count)
+            // 回调该句在原文中的字符范围，供原文实时高亮
+            if index < sentenceOffsets.count {
+                let start = sentenceOffsets[index]
+                let len = sentences[index].utf16.count
+                onCharRange?(NSRange(location: start, length: len))
+            }
             // 边播边预取后续
             prefetchWindow(from: index + 1)
         } catch {
@@ -338,6 +412,7 @@ final class RemoteTTS: NSObject {
         isPlaying = false
         isPaused = false
         sentences = []
+        sentenceOffsets = []
         cache.removeAll()
         inflight.removeAll()
         retryCount.removeAll()
