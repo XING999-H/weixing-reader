@@ -1,7 +1,7 @@
 import UIKit
 
-/// 听书设置面板：语速 + 音色（对齐微信读书「听书」设置）
-/// 音色：AI男生 2025A / AI男生 2025B / AI女声 2025A / AI女声 2025B
+/// 听书设置面板：语速 + 音色
+/// 音色直接来自内置的离线语音包（小雅 / 超文），不再使用占位名。
 final class TTSSettingsPanel: UIViewController {
 
     var onChanged: ((ReaderSettings) -> Void)?
@@ -18,6 +18,8 @@ final class TTSSettingsPanel: UIViewController {
     private let voiceTitle = UILabel.make(text: "音色", font: Fonts.regular(14), color: Theme.textSecondary)
     private let voiceStack = UIStackView()
     private var voiceButtons: [UIButton] = []
+    /// 面板展示的音色列表
+    private var voices: [LocalTTS.Voice] = []
 
     private static let rateSteps: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0]
 
@@ -69,37 +71,49 @@ final class TTSSettingsPanel: UIViewController {
     // MARK: - 音色
 
     private func buildVoiceButtons() {
-        for (index, voice) in WeReadVoice.all.enumerated() {
-            let button = makeVoiceButton(title: voice.displayName, tag: index)
+        voices = TTSPlayer.availableVoices()
+
+        for (index, voice) in voices.enumerated() {
+            let button = UIButton(type: .system)
+            button.setTitle(voice.displayName, for: .normal)
+            button.titleLabel?.font = Fonts.regular(15)
+            button.tag = index
+            button.layer.cornerRadius = 10
+            button.layer.borderWidth = 0.5
+            button.contentHorizontalAlignment = .left
+            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 54)
+            button.addTarget(self, action: #selector(handleVoiceTap(_:)), for: .touchUpInside)
+            button.heightAnchor.constraint(equalToConstant: 46).isActive = true
+
+            // 右侧状态标记：内置模型 / 系统语音
+            let badge = UILabel.make(font: Fonts.regular(11), color: Theme.textTertiary, alignment: .right)
+            let ready = LocalTTS.isVoiceReady(voice)
+            badge.text = ready ? "离线" : "系统"
+            badge.tag = 1000
+            button.addSubview(badge)
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                badge.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -14),
+                badge.centerYAnchor.constraint(equalTo: button.centerYAnchor)
+            ])
+
             voiceStack.addArrangedSubview(button)
             voiceButtons.append(button)
         }
         refreshVoiceSelection()
     }
 
-    private func makeVoiceButton(title: String, tag: Int) -> UIButton {
-        let button = UIButton(type: .system)
-        button.setTitle(title, for: .normal)
-        button.titleLabel?.font = Fonts.regular(15)
-        button.tag = tag
-        button.layer.cornerRadius = 10
-        button.layer.borderWidth = 0.5
-        button.contentHorizontalAlignment = .left
-        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
-        button.addTarget(self, action: #selector(handleVoiceTap(_:)), for: .touchUpInside)
-        button.heightAnchor.constraint(equalToConstant: 46).isActive = true
-        return button
-    }
-
     private func refreshVoiceSelection() {
-        let voices = WeReadVoice.all
         for (index, button) in voiceButtons.enumerated() {
             guard index < voices.count else { continue }
             let selected = voices[index].id == settings.speechVoice
             button.layer.borderColor = (selected ? Theme.green : Theme.divider).cgColor
-            button.layer.borderWidth = selected ? 1 : 0.5
+            button.layer.borderWidth = selected ? 1.5 : 0.5
             button.backgroundColor = selected ? Theme.lightGreen : UIColor(hex: 0xFAFAFA)
             button.setTitleColor(selected ? Theme.green : Theme.textPrimary, for: .normal)
+            if let badge = button.viewWithTag(1000) as? UILabel {
+                badge.textColor = selected ? Theme.green.withAlphaComponent(0.7) : Theme.textTertiary
+            }
         }
     }
 
@@ -158,7 +172,6 @@ final class TTSSettingsPanel: UIViewController {
     }
 
     @objc private func handleVoiceTap(_ sender: UIButton) {
-        let voices = WeReadVoice.all
         guard sender.tag >= 0, sender.tag < voices.count else { return }
         settings.speechVoice = voices[sender.tag].id
         refreshVoiceSelection()

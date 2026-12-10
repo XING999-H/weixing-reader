@@ -91,6 +91,7 @@ final class LibraryStore {
             highlights = state.highlights
             bookmarks = state.bookmarks
             settings = state.settings
+            settings.migrateLegacyVoiceIfNeeded()
             stats = state.stats
             if !state.initialized {
                 installDefaultShelf()

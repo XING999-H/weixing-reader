@@ -230,7 +230,17 @@ struct ReaderSettings: Codable {
     /// 听书语速（0.5x~3.0x）
     var speechRate: Float = 1.0
     /// 听书音色标识：ai_male_2025a / ai_male_2025b / ai_female_2025a / ai_female_2025b
-    var speechVoice: String = "ai_female_2025a"
+    var speechVoice: String = "xiao_ya"
+
+    /// 兼容旧版本设置：把「AI女声 2025A」这类占位音色名迁移到真实语音包 id
+    mutating func migrateLegacyVoiceIfNeeded() {
+        let legacy = ["ai_female_2025a", "ai_female_2025b", "ai_male_2025a", "ai_male_2025b",
+                      "systemFemale", "systemMale", "auto", "system"]
+        if legacy.contains(speechVoice) {
+            let isMale = speechVoice.contains("male") && !speechVoice.contains("female")
+            speechVoice = isMale ? "chaowen" : "xiao_ya"
+        }
+    }
 
     func font() -> UIFont {
         let size = fontSize

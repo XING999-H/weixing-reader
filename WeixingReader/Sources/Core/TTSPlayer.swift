@@ -1,43 +1,9 @@
 import AVFoundation
 
-/// 微信读书听书音色（AI 男声/女声，2025A/B 两档音高变体）
-struct WeReadVoice {
-    let id: String
-    let displayName: String
-    /// 系统语音优先级：越靠前越优先尝试
-    let systemVoiceHints: [String]
-    let pitch: Float
-    let rateFactor: Float
-
-    static let all: [WeReadVoice] = [
-        WeReadVoice(id: "ai_female_2025a",
-                    displayName: "AI女声 2025A",
-                    systemVoiceHints: ["Ting-Ting", "Tingting", "Li-mu", "Yu-shu", "Mei-Jia", "Sin-Ji"],
-                    pitch: 1.08,
-                    rateFactor: 1.00),
-        WeReadVoice(id: "ai_female_2025b",
-                    displayName: "AI女声 2025B",
-                    systemVoiceHints: ["Ting-Ting", "Tingting", "Yu-shu", "Mei-Jia", "Sin-Ji"],
-                    pitch: 0.98,
-                    rateFactor: 0.95),
-        WeReadVoice(id: "ai_male_2025a",
-                    displayName: "AI男生 2025A",
-                    systemVoiceHints: ["Li-mu", "Yu-shu", "Ting-Ting", "Sin-Ji"],
-                    pitch: 0.92,
-                    rateFactor: 1.00),
-        WeReadVoice(id: "ai_male_2025b",
-                    displayName: "AI男生 2025B",
-                    systemVoiceHints: ["Li-mu", "Yu-shu", "Ting-Ting", "Mei-Jia"],
-                    pitch: 0.84,
-                    rateFactor: 0.95)
-    ]
-
-    static func named(_ id: String) -> WeReadVoice? {
-        all.first { $0.id == id }
-    }
-}
-
-/// 基于 AVSpeechSynthesizer 的听书控制器
+/// 听书控制器
+///
+/// 音色来源统一为 `LocalTTS.Voice`（小雅 / 超文 —— 内置的离线神经网络语音包）。
+/// 如果设备上模型缺失或未链接 sherpa 框架，则自动回退到系统 AVSpeechSynthesizer。
 final class TTSPlayer: NSObject, @unchecked Sendable {
 
     private let synthesizer = AVSpeechSynthesizer()
@@ -50,130 +16,174 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     /// 朗读状态变化
     var onStateChanged: ((Bool) -> Void)?
 
-    var isSpeaking: Bool { synthesizer.isSpeaking }
+    var isSpeaking: Bool {
+        if usingSystemVoice {
+            return synthesizer.isSpeaking
+        }
+        return localPlaying
+    }
+
     var isPaused: Bool { synthesizer.isPaused }
+
+    /// 当前是否在使用系统语音（而非离线模型）
+    private(set) var usingSystemVoice = true
+    private var localPlaying = false
+    private var currentVoiceID: String = ""
+    private var currentRate: Float = 1.0
+    private var currentText: String = ""
+    private var currentOffset: Int = 0
 
     override init() {
         super.init()
         synthesizer.delegate = self
     }
 
-    // MARK: - 音色解析
+    // MARK: - 音色列表（供 UI 直接使用）
 
-    /// 所有中文语音（按名称索引）
+    /// 可选的音色列表。优先返回内置神经网络语音；若不可用则返回系统语音兜底项。
+    static func availableVoices() -> [LocalTTS.Voice] {
+        let bundled = LocalTTS.Voice.all.filter { LocalTTS.isVoiceReady($0) }
+        if !bundled.isEmpty {
+            return bundled
+        }
+        // 兜底：模型缺失时仍展示选项，但会在朗读时回退系统语音
+        return LocalTTS.Voice.all
+    }
+
+    /// 默认音色 id
+    static var defaultVoiceID: String {
+        let voices = availableVoices()
+        return voices.first?.id ?? "xiao_ya"
+    }
+
+    // MARK: - 系统语音解析（回退用）
+
     static func allChineseVoices() -> [AVSpeechSynthesisVoice] {
         AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.hasPrefix("zh") }
     }
 
-    /// 为指定音色挑选一个最合适的系统语音
-    static func resolveVoice(for voice: WeReadVoice) -> AVSpeechSynthesisVoice? {
+    /// 按性别偏好挑一个系统语音（小雅→女声，超文→男声）
+    static func systemVoice(for voiceID: String) -> AVSpeechSynthesisVoice? {
         let candidates = allChineseVoices()
-        // 1. 按名称精确匹配
-        for hint in voice.systemVoiceHints {
-            if let matched = candidates.first(where: {
-                $0.name.localizedCaseInsensitiveContains(hint)
-            }) {
-                return matched
+        let wantMale = voiceID.contains("chaowen") || voiceID.contains("male")
+        if #available(iOS 13.0, *) {
+            if wantMale, let male = candidates.first(where: { $0.gender == .male }) {
+                return male
+            }
+            if !wantMale, let female = candidates.first(where: { $0.gender == .female }) {
+                return female
             }
         }
-        // 2. 男声偏好：找系统里明确标为 male 的
-        if voice.id.contains("male"),
-           #available(iOS 13.0, *),
-           let male = candidates.first(where: { $0.gender == .male }) {
-            return male
-        }
-        // 3. 女声偏好
-        if #available(iOS 13.0, *),
-           let female = candidates.first(where: { $0.gender == .female }) {
-            return female
-        }
-        // 4. 兜底：普通话
         return AVSpeechSynthesisVoice(language: "zh-CN") ?? candidates.first
     }
 
-    // MARK: - 播放控制
+    /// 系统语音的音高（让小雅听起来偏女、超文偏男）
+    static func systemPitch(for voiceID: String) -> Float {
+        voiceID.contains("chaowen") || voiceID.contains("male") ? 0.88 : 1.06
+    }
+
+    /// 倍速值 → AVSpeechUtterance.rate
+    static func avRate(fromMultiplier multiplier: Float) -> Float {
+        let clamped = min(max(multiplier, 0.5), 3.0)
+        return min(0.5 + (clamped - 1.0) * 0.16, 0.92)
+    }
+
+    // MARK: - 朗读
 
     /// 从章节文本的 startOffset 处开始朗读
-    ///
-    /// 优先使用离线神经网络语音（LocalTTS / sherpa-onnx）；
-    /// 若框架或模型不可用，自动回退到系统 AVSpeechSynthesizer。
-    func speak(chapterText: String, from startOffset: Int, rate: Float = 1.0, voiceID: String = "ai_female_2025a") {
+    func speak(chapterText: String,
+               from startOffset: Int,
+               rate: Float = 1.0,
+               voiceID: String? = nil) {
         stop()
         let nsText = chapterText as NSString
         guard nsText.length > 0 else { return }
         let offset = max(0, min(startOffset, nsText.length - 1))
         let remaining = nsText.substring(from: offset)
+
         baseOffset = offset
-        currentVoiceID = voiceID
+        currentText = chapterText
+        currentOffset = offset
+        currentVoiceID = voiceID ?? TTSPlayer.defaultVoiceID
         currentRate = rate
 
-        // 1) 尝试离线神经网络语音
-        if LocalTTS.shared.isAvailable, LocalTTS.Voice.named(voiceID) != nil {
+        // 1) 优先使用内置离线神经网络语音
+        if LocalTTS.shared.isAvailable,
+           LocalTTS.Voice.named(currentVoiceID) != nil,
+           LocalTTS.isVoiceReady(LocalTTS.Voice.named(currentVoiceID)!) {
             let started = LocalTTS.shared.speak(
                 text: remaining,
-                voiceID: voiceID,
+                voiceID: currentVoiceID,
                 rate: rate,
                 onFinished: { [weak self] in
                     guard let self = self, !self.usingSystemVoice else { return }
+                    self.localPlaying = false
                     self.onChapterFinished?()
                 }
             )
             if started {
                 usingSystemVoice = false
+                localPlaying = true
                 onStateChanged?(true)
                 return
             }
         }
 
-        // 2) 回退：系统语音
+        // 2) 回退：系统语音（音高按性别调整，至少有男女差异）
         usingSystemVoice = true
-        let voiceSetting = WeReadVoice.named(voiceID) ?? WeReadVoice.all[0]
+        localPlaying = false
         let utterance = AVSpeechUtterance(string: remaining)
-        utterance.voice = Self.resolveVoice(for: voiceSetting)
-        utterance.rate = Self.avRate(fromMultiplier: rate * voiceSetting.rateFactor)
-        utterance.pitchMultiplier = voiceSetting.pitch
+        utterance.voice = TTSPlayer.systemVoice(for: currentVoiceID)
+        utterance.rate = TTSPlayer.avRate(fromMultiplier: rate)
+        utterance.pitchMultiplier = TTSPlayer.systemPitch(for: currentVoiceID)
         utterance.volume = 1.0
         utterance.postUtteranceDelay = 0.12
         synthesizer.speak(utterance)
         onStateChanged?(true)
     }
 
-    /// 当前是否在使用系统语音（而非离线模型）
-    private(set) var usingSystemVoice = true
-    private var currentVoiceID: String = ""
-    private var currentRate: Float = 1.0
-
-    /// 倍速值 → AVSpeechUtterance.rate（0.5x 慢 ~ 3.0x 快）
-    static func avRate(fromMultiplier multiplier: Float) -> Float {
-        let clamped = min(max(multiplier, 0.5), 3.0)
-        return min(0.5 + (clamped - 1.0) * 0.16, 0.92)
+    /// 切换音色：如果正在朗读，用新音色从当前位置重读
+    func switchVoice(to voiceID: String) {
+        let wasSpeaking = isSpeaking || isPaused
+        let text = currentText
+        let offset = currentOffset
+        let rate = currentRate
+        if wasSpeaking {
+            stop()
+            if !text.isEmpty {
+                speak(chapterText: text, from: offset, rate: rate, voiceID: voiceID)
+            }
+        } else {
+            currentVoiceID = voiceID
+        }
     }
 
     func pause() {
-        if !usingSystemVoice {
+        if usingSystemVoice {
+            guard synthesizer.isSpeaking, !synthesizer.isPaused else { return }
+            synthesizer.pauseSpeaking(at: .word)
+        } else {
             LocalTTS.shared.pause()
-            onStateChanged?(false)
-            return
+            localPlaying = false
         }
-        guard synthesizer.isSpeaking, !synthesizer.isPaused else { return }
-        synthesizer.pauseSpeaking(at: .word)
         onStateChanged?(false)
     }
 
     func resume() {
-        if !usingSystemVoice {
+        if usingSystemVoice {
+            guard synthesizer.isPaused else { return }
+            synthesizer.continueSpeaking()
+        } else {
             LocalTTS.shared.resume()
-            onStateChanged?(true)
-            return
+            localPlaying = true
         }
-        guard synthesizer.isPaused else { return }
-        synthesizer.continueSpeaking()
         onStateChanged?(true)
     }
 
     func stop() {
         LocalTTS.shared.stop()
+        localPlaying = false
         if synthesizer.isSpeaking || synthesizer.isPaused {
             synthesizer.stopSpeaking(at: .immediate)
         }
