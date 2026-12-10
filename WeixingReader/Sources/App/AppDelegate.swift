@@ -6,7 +6,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     /// 启动时检查离线 TTS 可用性（CI 可通过 simctl log 验证）
     private func logTTSStatus() {
         let compiled = LocalTTS.isCompiledWithSherpa
-        let ready = LocalTTS.isAvailable
+        let ready = LocalTTS.shared.isAvailable
         var details: [String] = []
         for voice in LocalTTS.Voice.all {
             let modelOK = LocalTTS.isModelBundled(voice)
