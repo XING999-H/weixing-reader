@@ -174,37 +174,7 @@ final class RemoteTTS: NSObject {
         return result
     }
 
-    /// 计算每句在原文中的 UTF-16 起始偏移
-    static func sentenceOffsets(in text: String, sentences: [String]) -> [Int] {
-        var offsets: [Int] = []
-        var searchStart = text.startIndex
-        for sentence in sentences {
-            // 跳过空白
-            while searchStart < text.endIndex,
-                  text[searchStart].isWhitespace {
-                searchStart = text.index(after: searchStart)
-            }
-            guard searchStart < text.endIndex else {
-                offsets.append(text.utf16.count)
-                continue
-            }
-            // 找到该句在原文中的位置（去掉首尾空白后匹配）
-            let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let range = text.range(of: trimmed, range: searchStart..<text.endIndex) {
-                let offset = text.utf16.distance(from: text.utf16.startIndex, to: range.lowerBound)
-                offsets.append(offset)
-                searchStart = range.upperBound
-            } else {
-                // 匹配失败：用累加估算
-                let prev = offsets.last ?? 0
-                let prevLen = offsets.isEmpty ? 0 : (sentences[max(0, offsets.count - 1)].utf16.count)
-                offsets.append(prev + prevLen)
-            }
-        }
-        return offsets
-    }
-
-    // MARK: - 朗读
+// MARK: - 朗读
 
     @discardableResult
     func speak(text: String, voiceID: String, speed: Float, onFinished: @escaping () -> Void) -> Bool {
