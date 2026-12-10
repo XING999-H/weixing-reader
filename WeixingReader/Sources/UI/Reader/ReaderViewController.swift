@@ -250,8 +250,6 @@ final class ReaderViewController: UIViewController {
 
         view.bringSubviewToFront(topBar)
         view.bringSubviewToFront(bottomBar)
-        if let btn = ttsFloatingButton { view.bringSubviewToFront(btn) }
-        if let bar = ttsBar { view.bringSubviewToFront(bar) }
         prefetchNeighbors()
     }
 
@@ -378,9 +376,9 @@ final class ReaderViewController: UIViewController {
         let tools: [(String, String, Selector)] = [
             ("list.bullet", "目录", #selector(handleCatalogTap)),
             ("slider.horizontal.3", "进度", #selector(handleProgressTap)),
-            ("textformat.size", "字体", #selector(handleFontTap)),
-            ("sun.max", "亮度", #selector(handleBrightnessTap)),
-            ("ellipsis", "更多", #selector(handleMoreTap))
+            ("headphones", "听书", #selector(handleTTSTap)),
+            ("note.text", "笔记", #selector(handleNotesTap)),
+            ("textformat.size", "字体", #selector(handleFontTap))
         ]
         for tool in tools {
             let button = ReaderToolButton(icon: tool.0, title: tool.1)
@@ -395,17 +393,20 @@ final class ReaderViewController: UIViewController {
         let height = view.bounds.height
         let safeTop = view.safeAreaInsets.top
         let safeBottom = view.safeAreaInsets.bottom
+        // 底部栏顶部位置（底部栏高 = safeBottom + 56）
+        let bottomBarTop = height - safeBottom - 56
 
-        // 右下角听书悬浮按钮（悬浮在正文之上，随工具栏显隐）
+        // 右下角听书悬浮按钮（ttsBar 显示时继续上移避免被盖住）
         if let btn = ttsFloatingButton {
             let bw: CGFloat = 48
             let bh: CGFloat = 48
-            // 放在底部栏上方 16pt，不被遮挡
+            var btnBottom = bottomBarTop - 16
+            if ttsBar != nil { btnBottom = bottomBarTop - 66 }
             btn.frame = CGRect(x: width - bw - 16,
-                               y: height - safeBottom - 56 - bh - 16,
+                               y: btnBottom - bh,
                                width: bw, height: bh)
-            // 悬浮按钮始终可见（不随工具栏显隐），只在听书时显示
-            btn.isHidden = !(tts.isSpeaking || tts.isPaused)
+            btn.isHidden = !barsVisible
+            view.bringSubviewToFront(btn)
         }
         topBar.frame = CGRect(x: 0, y: 0, width: width, height: safeTop + 52)
         backButton.frame = CGRect(x: 12, y: safeTop + 10, width: 32, height: 32)
@@ -417,7 +418,7 @@ final class ReaderViewController: UIViewController {
             subview.frame = CGRect(x: CGFloat(index) * toolWidth, y: 4, width: toolWidth, height: 44)
         }
         if let bar = ttsBar {
-            bar.frame = CGRect(x: (width - 320) / 2, y: height - safeBottom - 56 - 46 - 12, width: 320, height: 46)
+            bar.frame = CGRect(x: (width - 320) / 2, y: bottomBarTop - 46 - 12, width: 320, height: 46)
         }
     }
 
@@ -742,23 +743,6 @@ final class ReaderViewController: UIViewController {
         }
     }
 
-    @objc private func handleBrightnessTap() {
-        // 弹出亮度调节面板（复用字体面板的亮度滑块）
-        handleFontTap()
-    }
-
-    @objc private func handleMoreTap() {
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "分享本书", style: .default))
-        sheet.addAction(UIAlertAction(title: "举报内容", style: .default))
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            pop.sourceView = bottomBar.subviews.last
-            pop.sourceRect = bottomBar.subviews.last?.bounds ?? .zero
-        }
-        present(sheet, animated: true)
-    }
-
     @objc private func handleFontTap() {
         setBarsVisible(false)
         dismissOverlays()
@@ -932,25 +916,11 @@ final class ReaderViewController: UIViewController {
             }
             self.refreshTTSBarRate()
         }
-        // 收起面板（回到原文 / 点收起箭头）：仅关闭面板，不打断朗读
         panel.onClose = { [weak self] in
             guard let self = self else { return }
             self.activeTTSPanel = nil
             self.stopTTSProgressTimer()
-            // 朗读继续，只是把面板收起来回到底部浮条
-            if self.tts.isSpeaking || self.tts.isPaused {
-                self.showTTSBar()
-            }
-        }
-        // 显式关闭听书：才真正停止朗读
-        panel.onStopListening = { [weak self] in
-            guard let self = self else { return }
-            self.activeTTSPanel = nil
-            self.stopTTSProgressTimer()
             self.tts.stop()
-            self.speakingRange = nil
-            self.hideTTSBar()
-            self.refreshVisiblePages()
         }
         // 切换音色后立刻用新音色重读
         panel.onVoiceChanged = { [weak self, weak panel] voiceID in
