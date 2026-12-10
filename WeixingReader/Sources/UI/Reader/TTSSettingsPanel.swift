@@ -3,27 +3,29 @@ import UIKit
 /// 微信读书风格听书全屏面板
 ///
 /// 布局自上而下：
-///   顶部栏：收起箭头 / 「AI 阅读」胶囊 / 分享 / 更多
+///   顶部栏：收起箭头 / 「AI 阅读」胶囊 / 更多
 ///   大封面
-///   稿件标题（原文）
+///   稿件标题（原文）+ 章节进度
 ///   功能行：定时关闭 / 音色 / 语速 / 已加入
 ///   进度条：±15 秒 + 当前时间 / 总时长
 ///   播放控制：原文 / 上一章 / 播放暂停 / 下一章 / 章节列表
 final class TTSSettingsPanel: UIViewController {
 
-    /// 设置变更回调
+    // MARK: - 回调
+
     var onChanged: ((ReaderSettings) -> Void)?
-    /// 关闭回调
     var onClose: (() -> Void)?
-    /// 播放/暂停
     var onTogglePlay: (() -> Void)?
-    /// 上一章 / 下一章
     var onPrevious: (() -> Void)?
     var onNext: (() -> Void)?
-    /// 快退 / 快进 15 秒
     var onSeek: ((Int) -> Void)?
-    /// 打开章节目录
     var onOpenChapters: (() -> Void)?
+    /// 切换音色（需要重新朗读）
+    var onVoiceChanged: ((String) -> Void)?
+    /// 切换语速
+    var onRateChanged: ((Float) -> Void)?
+
+    // MARK: - 数据
 
     private var settings: ReaderSettings
     private let bookTitle: String
@@ -32,41 +34,6 @@ final class TTSSettingsPanel: UIViewController {
     private let chapterIndex: Int
     private let chapterCount: Int
 
-    // 顶部
-    private let topBar = UIView()
-    private let closeButton = UIButton(type: .system)
-    private let aiReadPill = UIView()
-    private let moreButton = UIButton(type: .system)
-
-    // 封面
-    private let coverView = UIImageView()
-    private let coverPlaceholder = UILabel()
-
-    // 标题
-    private let sectionLabel = UILabel.make(text: "原文", font: Fonts.regular(13), color: Theme.textTertiary, alignment: .center)
-    private let chapterLabel = UILabel.make(font: Fonts.regular(12), color: Theme.textTertiary, alignment: .center)
-
-    // 功能行
-    private let timerButton = UIButton(type: .system)
-    private let voiceButton = UIButton(type: .system)
-    private let rateButton = UIButton(type: .system)
-    private let collectButton = UIButton(type: .system)
-
-    // 进度
-    private let rewindButton = UIButton(type: .system)
-    private let forwardButton = UIButton(type: .system)
-    private let progressSlider = UISlider()
-    private let progressLabel = UILabel.make(font: Fonts.regular(12), color: Theme.textSecondary)
-
-    // 播放控制
-    private let sourceButton = UIButton(type: .system)
-    private let prevButton = UIButton(type: .system)
-    private let playButton = UIButton(type: .system)
-    private let nextButton = UIButton(type: .system)
-    private let chaptersButton = UIButton(type: .system)
-
-    private var playButtonBackground: UIView?
-
     /// 当前播放进度（秒）
     var currentTime: TimeInterval = 0
     /// 总时长（秒）
@@ -74,7 +41,34 @@ final class TTSSettingsPanel: UIViewController {
     /// 是否正在播放
     var isPlaying: Bool = true
 
-    private static let rateSteps: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0]
+    // MARK: - 视图
+
+    private let topBar = UIView()
+    private let closeButton = UIButton(type: .system)
+    private let aiReadPill = UIView()
+    private let moreButton = UIButton(type: .system)
+
+    private let coverView = UIImageView()
+
+    private let sectionLabel = UILabel.make(text: "原文", font: Fonts.regular(13), color: Theme.textTertiary, alignment: .center)
+    private let chapterLabel = UILabel.make(font: Fonts.regular(12), color: Theme.textTertiary, alignment: .center)
+
+    private let timerButton = UIButton(type: .system)
+    private let voiceButton = UIButton(type: .system)
+    private let rateButton = UIButton(type: .system)
+    private let collectButton = UIButton(type: .system)
+
+    private let rewindButton = UIButton(type: .system)
+    private let forwardButton = UIButton(type: .system)
+    private let progressSlider = UISlider()
+    private let progressLabel = UILabel.make(font: Fonts.regular(12), color: Theme.textSecondary, alignment: .center)
+
+    private let sourceButton = UIButton(type: .system)
+    private let prevButton = UIButton(type: .system)
+    private let playButton = UIButton(type: .system)
+    private let nextButton = UIButton(type: .system)
+    private let chaptersButton = UIButton(type: .system)
+    private let playCircle = UIView()
 
     init(settings: ReaderSettings,
          bookTitle: String,
@@ -106,10 +100,10 @@ final class TTSSettingsPanel: UIViewController {
         refreshAll()
     }
 
-    // MARK: - UI 构建
+    // MARK: - 构建
 
     private func buildUI() {
-        // 顶部
+        // ---- 顶部 ----
         view.addSubview(topBar)
         closeButton.setImage(UIImage(systemName: "chevron.down"), for: .normal)
         closeButton.tintColor = Theme.textPrimary
@@ -118,41 +112,36 @@ final class TTSSettingsPanel: UIViewController {
 
         aiReadPill.backgroundColor = .white
         aiReadPill.layer.cornerRadius = 18
-        aiReadPill.layer.shadowColor = UIColor.black.withAlphaComponent(0.06).cgColor
-        aiReadPill.layer.shadowOpacity = 1
-        aiReadPill.layer.shadowRadius = 6
-        aiReadPill.layer.shadowOffset = CGSize(width: 0, height: 2)
+        aiReadPill.isUserInteractionEnabled = false
         let aiLabel = UILabel.make(text: "AI 阅读", font: Fonts.medium(15), color: Theme.textPrimary, alignment: .center)
-        aiReadPill.addSubview(aiLabel)
         aiLabel.frame = CGRect(x: 0, y: 0, width: 92, height: 36)
+        aiReadPill.addSubview(aiLabel)
         topBar.addSubview(aiReadPill)
 
         moreButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
         moreButton.tintColor = Theme.textPrimary
+        moreButton.addTarget(self, action: #selector(handleMore), for: .touchUpInside)
         topBar.addSubview(moreButton)
 
-        // 封面
+        // ---- 封面 ----
         view.addSubview(coverView)
-        coverView.contentMode = .scaleAspectFit
-        coverView.layer.cornerRadius = 3
-        coverView.layer.shadowColor = UIColor.black.withAlphaComponent(0.18).cgColor
-        coverView.layer.shadowOpacity = 1
-        coverView.layer.shadowRadius = 14
-        coverView.layer.shadowOffset = CGSize(width: 0, height: 6)
+        coverView.contentMode = .scaleAspectFill
+        coverView.clipsToBounds = true
+        coverView.layer.cornerRadius = 4
         coverView.image = coverImage
 
-        // 标题
+        // ---- 标题 ----
         view.addSubview(sectionLabel)
         view.addSubview(chapterLabel)
 
-        // 功能行
-        configureFeatureButton(timerButton, icon: "timer", title: "定时关闭", action: #selector(handleTimer))
-        configureFeatureButton(voiceButton, icon: "waveform", title: voiceLabel(), action: #selector(handleVoiceTap))
-        configureFeatureButton(rateButton, icon: "speedometer", title: rateText(), action: #selector(handleRateTap))
-        configureFeatureButton(collectButton, icon: "bookmark", title: "已加入", action: #selector(handleCollect))
+        // ---- 功能行 ----
+        setupFeatureButton(timerButton, icon: "clock", title: "定时关闭", sel: #selector(handleTimer))
+        setupFeatureButton(voiceButton, icon: "waveform", title: voiceLabel(), sel: #selector(handleVoiceTap))
+        setupFeatureButton(rateButton, icon: "speedometer", title: rateText(), sel: #selector(handleRateTap))
+        setupFeatureButton(collectButton, icon: "bookmark", title: "已加入", sel: #selector(handleCollect))
         [timerButton, voiceButton, rateButton, collectButton].forEach { view.addSubview($0) }
 
-        // 进度
+        // ---- 进度 ----
         rewindButton.setImage(UIImage(systemName: "gobackward.15"), for: .normal)
         rewindButton.tintColor = Theme.textSecondary
         rewindButton.addTarget(self, action: #selector(handleRewind), for: .touchUpInside)
@@ -161,31 +150,30 @@ final class TTSSettingsPanel: UIViewController {
         forwardButton.addTarget(self, action: #selector(handleForward), for: .touchUpInside)
         progressSlider.minimumTrackTintColor = UIColor(hex: 0x2B7FE8)
         progressSlider.maximumTrackTintColor = UIColor(hex: 0xD8D8DC)
-        progressSlider.setThumbImage(UIImage(), for: .normal)
+        progressSlider.isUserInteractionEnabled = false
         view.addSubview(rewindButton)
         view.addSubview(forwardButton)
         view.addSubview(progressSlider)
         view.addSubview(progressLabel)
 
-        // 播放控制
-        configureControlButton(sourceButton, icon: "book", title: "原文", action: #selector(handleSource))
-        configureControlButton(prevButton, icon: "backward.end.fill", title: "", action: #selector(handlePrev))
-        configureControlButton(nextButton, icon: "forward.end.fill", title: "", action: #selector(handleNext))
-        configureControlButton(chaptersButton, icon: "list.bullet", title: "\(chapterCount) 集", action: #selector(handleChapters))
+        // ---- 播放控制 ----
+        setupControlButton(sourceButton, icon: "book", title: "原文", sel: #selector(handleSource))
+        setupControlButton(prevButton, icon: "backward.end.fill", title: "", sel: #selector(handlePrev))
+        setupControlButton(nextButton, icon: "forward.end.fill", title: "", sel: #selector(handleNext))
+        setupControlButton(chaptersButton, icon: "list.bullet", title: "\(chapterCount) 集", sel: #selector(handleChapters))
         [sourceButton, prevButton, nextButton, chaptersButton].forEach { view.addSubview($0) }
 
-        // 播放按钮（大圆形）
-        let circle = UIView()
-        circle.backgroundColor = UIColor(hex: 0x2B7FE8)
-        circle.layer.cornerRadius = 34
-        playButton.addTarget(self, action: #selector(handleTogglePlay), for: .touchUpInside)
+        playCircle.backgroundColor = UIColor(hex: 0x2B7FE8)
+        playCircle.layer.cornerRadius = 34
+        playCircle.isUserInteractionEnabled = false
+        view.addSubview(playCircle)
+
         playButton.tintColor = .white
-        view.addSubview(circle)
+        playButton.addTarget(self, action: #selector(handleTogglePlay), for: .touchUpInside)
         view.addSubview(playButton)
-        playButtonBackground = circle
     }
 
-    private func configureFeatureButton(_ button: UIButton, icon: String, title: String, action: Selector) {
+    private func setupFeatureButton(_ button: UIButton, icon: String, title: String, sel: Selector) {
         button.setImage(UIImage(systemName: icon), for: .normal)
         button.tintColor = Theme.textPrimary
         button.setTitle("\n" + title, for: .normal)
@@ -194,10 +182,10 @@ final class TTSSettingsPanel: UIViewController {
         button.titleLabel?.textAlignment = .center
         button.titleLabel?.numberOfLines = 2
         button.centerVertically(padding: 6)
-        button.addTarget(self, action: action, for: .touchUpInside)
+        button.addTarget(self, action: sel, for: .touchUpInside)
     }
 
-    private func configureControlButton(_ button: UIButton, icon: String, title: String, action: Selector) {
+    private func setupControlButton(_ button: UIButton, icon: String, title: String, sel: Selector) {
         button.setImage(UIImage(systemName: icon), for: .normal)
         button.tintColor = Theme.textPrimary
         if !title.isEmpty {
@@ -208,7 +196,7 @@ final class TTSSettingsPanel: UIViewController {
             button.titleLabel?.numberOfLines = 2
             button.centerVertically(padding: 6)
         }
-        button.addTarget(self, action: action, for: .touchUpInside)
+        button.addTarget(self, action: sel, for: .touchUpInside)
     }
 
     // MARK: - 布局
@@ -220,51 +208,66 @@ final class TTSSettingsPanel: UIViewController {
         let safeBottom = view.safeAreaInsets.bottom
 
         topBar.frame = CGRect(x: 0, y: safeTop, width: w, height: 56)
-        closeButton.frame = CGRect(x: 12, y: 10, width: 40, height: 40)
+        closeButton.frame = CGRect(x: 12, y: 8, width: 44, height: 44)
         aiReadPill.frame = CGRect(x: (w - 92) / 2, y: 10, width: 92, height: 36)
-        moreButton.frame = CGRect(x: w - 52, y: 10, width: 40, height: 40)
+        moreButton.frame = CGRect(x: w - 56, y: 8, width: 44, height: 44)
 
-        let coverTop = topBar.frame.maxY + 8
-        let coverH = min(w * 0.62, 290)
+        // 封面：留足上下空间
+        let coverTop = topBar.frame.maxY + 6
+        let maxCoverH = view.bounds.height * 0.30
+        let coverH = min(w * 0.60, maxCoverH)
         let coverW = coverH * 0.68
         coverView.frame = CGRect(x: (w - coverW) / 2, y: coverTop, width: coverW, height: coverH)
+        coverView.layer.shadowColor = UIColor.black.withAlphaComponent(0.16).cgColor
+        coverView.layer.shadowOpacity = 1
+        coverView.layer.shadowRadius = 12
+        coverView.layer.shadowOffset = CGSize(width: 0, height: 5)
 
-        sectionLabel.frame = CGRect(x: 20, y: coverView.frame.maxY + 18, width: w - 40, height: 20)
+        sectionLabel.frame = CGRect(x: 20, y: coverView.frame.maxY + 16, width: w - 40, height: 20)
         chapterLabel.frame = CGRect(x: 20, y: sectionLabel.frame.maxY + 4, width: w - 40, height: 18)
 
         // 功能行
-        let featureY = chapterLabel.frame.maxY + 18
+        let featureY = chapterLabel.frame.maxY + 16
         let featureW = w / 4
-        let featureH: CGFloat = 54
+        let featureH: CGFloat = 52
         timerButton.frame = CGRect(x: 0, y: featureY, width: featureW, height: featureH)
         voiceButton.frame = CGRect(x: featureW, y: featureY, width: featureW, height: featureH)
         rateButton.frame = CGRect(x: featureW * 2, y: featureY, width: featureW, height: featureH)
         collectButton.frame = CGRect(x: featureW * 3, y: featureY, width: featureW, height: featureH)
 
         // 进度
-        let progressY = featureY + featureH + 26
-        rewindButton.frame = CGRect(x: 16, y: progressY - 12, width: 40, height: 40)
-        forwardButton.frame = CGRect(x: w - 56, y: progressY - 12, width: 40, height: 40)
-        progressSlider.frame = CGRect(x: 64, y: progressY, width: w - 128, height: 24)
-        progressLabel.frame = CGRect(x: 20, y: progressSlider.frame.maxY + 6, width: w - 40, height: 18)
+        let progressY = featureY + featureH + 24
+        rewindButton.frame = CGRect(x: 16, y: progressY - 10, width: 44, height: 44)
+        forwardButton.frame = CGRect(x: w - 60, y: progressY - 10, width: 44, height: 44)
+        progressSlider.frame = CGRect(x: 68, y: progressY, width: w - 136, height: 24)
+        progressLabel.frame = CGRect(x: 20, y: progressSlider.frame.maxY + 4, width: w - 40, height: 18)
 
         // 播放控制
-        let controlY = progressLabel.frame.maxY + 22
-        let bigSide: CGFloat = 34
+        let controlY = progressLabel.frame.maxY + 18
+        let circleD: CGFloat = 68
+        playCircle.frame = CGRect(x: (w - circleD) / 2, y: controlY, width: circleD, height: circleD)
+        playButton.frame = CGRect(x: (w - 52) / 2, y: controlY + 8, width: 52, height: 52)
+
+        let sideY = controlY + 12
         let centerX = w / 2
-        playButtonBackground?.frame = CGRect(x: centerX - bigSide, y: controlY - 6, width: bigSide * 2, height: bigSide * 2)
-        playButton.frame = CGRect(x: centerX - 24, y: controlY + 4, width: 48, height: 48)
-        let gap = max(58, w / 6.2)
-        prevButton.frame = CGRect(x: centerX - gap - 30, y: controlY + 12, width: 60, height: 44)
-        nextButton.frame = CGRect(x: centerX + gap - 30, y: controlY + 12, width: 60, height: 44)
-        sourceButton.frame = CGRect(x: 12, y: controlY + 14, width: 54, height: 44)
-        chaptersButton.frame = CGRect(x: w - 66, y: controlY + 14, width: 54, height: 44)
+        let sideOffset: CGFloat = max(72, w / 5.4)
+        prevButton.frame = CGRect(x: centerX - sideOffset - 26, y: sideY, width: 52, height: 44)
+        nextButton.frame = CGRect(x: centerX + sideOffset - 26, y: sideY, width: 52, height: 44)
+        sourceButton.frame = CGRect(x: 14, y: sideY, width: 56, height: 44)
+        chaptersButton.frame = CGRect(x: w - 70, y: sideY, width: 56, height: 44)
+
+        // 底部留白（安全区）
+        _ = safeBottom
     }
 
     // MARK: - 刷新
 
     func refreshAll() {
-        chapterLabel.text = chapterCount > 0 ? "\(chapterIndex + 1)/\(chapterCount) · \(chapterTitle)" : chapterTitle
+        if chapterCount > 0 {
+            chapterLabel.text = "\(chapterIndex + 1)/\(chapterCount) · \(chapterTitle)"
+        } else {
+            chapterLabel.text = chapterTitle
+        }
         voiceButton.setTitle("\n" + voiceLabel(), for: .normal)
         rateButton.setTitle("\n" + rateText(), for: .normal)
         chaptersButton.setTitle("\n\(chapterCount) 集", for: .normal)
@@ -274,10 +277,9 @@ final class TTSSettingsPanel: UIViewController {
 
     func updateProgress() {
         if totalTime > 0 {
-            progressSlider.value = Float(min(1, currentTime / totalTime))
+            progressSlider.value = Float(min(1, max(0, currentTime / totalTime)))
         }
         progressLabel.text = "\(Self.formatTime(currentTime)) / \(Self.formatTime(totalTime))"
-        progressLabel.textAlignment = .center
     }
 
     func updatePlayIcon() {
@@ -286,10 +288,7 @@ final class TTSSettingsPanel: UIViewController {
     }
 
     private func voiceLabel() -> String {
-        if let name = TTSPlayer.voiceDisplayName(for: settings.speechVoice) {
-            return name
-        }
-        return "音色"
+        TTSPlayer.voiceDisplayName(for: settings.speechVoice) ?? "音色"
     }
 
     private func rateText() -> String {
@@ -300,13 +299,10 @@ final class TTSSettingsPanel: UIViewController {
     }
 
     static func formatTime(_ seconds: TimeInterval) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "00:00" }
-        let total = Int(seconds)
-        let m = total / 60
-        let s = total % 60
-        if m >= 60 {
-            return String(format: "%d:%02d:%02d", m / 60, m % 60, s)
-        }
+        guard seconds.isFinite, seconds > 0 else { return "00:00" }
+        let t = Int(seconds)
+        let h = t / 3600, m = (t % 3600) / 60, s = t % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
         return String(format: "%02d:%02d", m, s)
     }
 
@@ -318,12 +314,32 @@ final class TTSSettingsPanel: UIViewController {
         dismiss(animated: true)
     }
 
+    @objc private func handleMore() {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "关闭听书", style: .destructive) { [weak self] _ in
+            self?.onClose?()
+            self?.dismiss(animated: true)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = moreButton
+            pop.sourceRect = moreButton.bounds
+        }
+        present(sheet, animated: true)
+    }
+
     @objc private func handleTimer() {
         let sheet = UIAlertController(title: "定时关闭", message: nil, preferredStyle: .actionSheet)
-        for minutes in [15, 30, 60, 90] {
-            sheet.addAction(UIAlertAction(title: "\(minutes) 分钟", style: .default))
+        for m in [15, 30, 60, 90] {
+            sheet.addAction(UIAlertAction(title: "\(m) 分钟", style: .default) { _ in
+                TTSTimer.shared.start(minutes: m) { [weak self] in
+                    self?.onTogglePlay?()
+                }
+            })
         }
-        sheet.addAction(UIAlertAction(title: "不开启", style: .cancel))
+        sheet.addAction(UIAlertAction(title: "不开启", style: .cancel) { _ in
+            TTSTimer.shared.cancel()
+        })
         if let pop = sheet.popoverPresentationController {
             pop.sourceView = timerButton
             pop.sourceRect = timerButton.bounds
@@ -335,9 +351,13 @@ final class TTSSettingsPanel: UIViewController {
         let picker = TTSVoicePickerPanel(selected: settings.speechVoice)
         picker.onSelect = { [weak self] voiceID in
             guard let self = self else { return }
+            guard voiceID != self.settings.speechVoice else { return }
             self.settings.speechVoice = voiceID
             self.voiceButton.setTitle("\n" + self.voiceLabel(), for: .normal)
-            self.onChanged?(self.settings)
+            // 触发重新朗读（关键：切换音色后必须重启播放）
+            self.onVoiceChanged?(voiceID)
+            self.isPlaying = true
+            self.updatePlayIcon()
         }
         picker.modalPresentationStyle = .pageSheet
         present(picker, animated: true)
@@ -345,8 +365,7 @@ final class TTSSettingsPanel: UIViewController {
 
     @objc private func handleRateTap() {
         let sheet = UIAlertController(title: "语速", message: nil, preferredStyle: .actionSheet)
-        for idx in Self.rateSteps.indices {
-            let rate = Self.rateSteps[idx]
+        for rate in [Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0] {
             let title = abs(rate - rate.rounded()) < 0.01
                 ? String(format: "%.1fx", rate)
                 : String(format: "%.2fx", rate)
@@ -354,7 +373,7 @@ final class TTSSettingsPanel: UIViewController {
                 guard let self = self else { return }
                 self.settings.speechRate = rate
                 self.rateButton.setTitle("\n" + self.rateText(), for: .normal)
-                self.onChanged?(self.settings)
+                self.onRateChanged?(rate)
             })
         }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
@@ -366,18 +385,59 @@ final class TTSSettingsPanel: UIViewController {
     }
 
     @objc private func handleCollect() {
-        onChanged?(settings)
+        let sheet = UIAlertController(title: "已加入书架", message: nil, preferredStyle: .alert)
+        sheet.addAction(UIAlertAction(title: "好", style: .default))
+        present(sheet, animated: true)
     }
 
     @objc private func handleRewind() { onSeek?(-15) }
     @objc private func handleForward() { onSeek?(15) }
-    @objc private func handleTogglePlay() { onTogglePlay?() }
+
+    @objc private func handleTogglePlay() {
+        onTogglePlay?()
+    }
+
     @objc private func handlePrev() { onPrevious?() }
     @objc private func handleNext() { onNext?() }
-    @objc private func handleSource() { }
+
+    @objc private func handleSource() {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "回到原文", style: .default) { [weak self] _ in
+            self?.onClose?()
+            self?.dismiss(animated: true)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = sourceButton
+            pop.sourceRect = sourceButton.bounds
+        }
+        present(sheet, animated: true)
+    }
+
     @objc private func handleChapters() {
         dismiss(animated: true) { [weak self] in
             self?.onOpenChapters?()
         }
+    }
+}
+
+/// 定时关闭器
+final class TTSTimer {
+    static let shared = TTSTimer()
+    private var timer: Timer?
+    private var fire: (() -> Void)?
+
+    func start(minutes: Int, fire: @escaping () -> Void) {
+        cancel()
+        self.fire = fire
+        timer = Timer.scheduledTimer(withTimeInterval: Double(minutes) * 60, repeats: false) { [weak self] _ in
+            DispatchQueue.main.async { self?.fire?() }
+        }
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+        fire = nil
     }
 }

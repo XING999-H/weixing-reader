@@ -400,7 +400,7 @@ final class ReaderViewController: UIViewController {
             subview.frame = CGRect(x: CGFloat(index) * toolWidth, y: 4, width: toolWidth, height: 44)
         }
         if let bar = ttsBar {
-            bar.frame = CGRect(x: (width - 280) / 2, y: height - safeBottom - 104, width: 280, height: 44)
+            bar.frame = CGRect(x: (width - 320) / 2, y: height - safeBottom - 104, width: 320, height: 46)
         }
     }
 
@@ -881,7 +881,38 @@ final class ReaderViewController: UIViewController {
             self.refreshTTSBarRate()
         }
         panel.onClose = { [weak self] in
-            self?.activeTTSPanel = nil
+            guard let self = self else { return }
+            self.activeTTSPanel = nil
+            self.stopTTSProgressTimer()
+            self.tts.stop()
+        }
+        // 切换音色后立刻用新音色重读
+        panel.onVoiceChanged = { [weak self, weak panel] voiceID in
+            guard let self = self else { return }
+            self.settings.speechVoice = voiceID
+            LibraryStore.shared.updateSettings { $0.speechVoice = voiceID }
+            let idx = max(0, self.currentLocation.chapterIndex)
+            var offset = 0
+            if let layout = self.layouts[idx], self.currentLocation.pageIndex < layout.pages.count {
+                offset = layout.pages[self.currentLocation.pageIndex].charStart
+            }
+            self.startSpeaking(chapterIndex: idx, from: offset)
+            panel?.isPlaying = true
+            panel?.updatePlayIcon()
+        }
+        // 切换语速后立刻用新语速重读
+        panel.onRateChanged = { [weak self, weak panel] rate in
+            guard let self = self else { return }
+            self.settings.speechRate = rate
+            LibraryStore.shared.updateSettings { $0.speechRate = rate }
+            let idx = max(0, self.currentLocation.chapterIndex)
+            var offset = 0
+            if let layout = self.layouts[idx], self.currentLocation.pageIndex < layout.pages.count {
+                offset = layout.pages[self.currentLocation.pageIndex].charStart
+            }
+            self.startSpeaking(chapterIndex: idx, from: offset)
+            panel?.isPlaying = true
+            panel?.updatePlayIcon()
         }
         panel.onTogglePlay = { [weak self, weak panel] in
             guard let self = self, let panel = panel else { return }
@@ -925,7 +956,9 @@ final class ReaderViewController: UIViewController {
         panel.onOpenChapters = { [weak self] in
             self?.handleTTSChapterList()
         }
-        present(panel, animated: true)
+        present(panel, animated: true) { [weak self] in
+            self?.startTTSProgressTimer()
+        }
     }
 
     /// 书封面图（按 coverHue 生成渐变色块 + 书名首字，与书架样式一致）
@@ -988,6 +1021,27 @@ final class ReaderViewController: UIViewController {
     private func handleTTSChapterList() {
         handleCatalogTap()
     }
+    /// 面板进度刷新定时器
+    private var ttsProgressTimer: Timer?
+
+    private func startTTSProgressTimer() {
+        ttsProgressTimer?.invalidate()
+        ttsProgressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self = self, let panel = self.activeTTSPanel else { return }
+            let total = panel.totalTime
+            guard total > 0 else { return }
+            if self.tts.isSpeaking && !self.tts.isPaused {
+                panel.currentTime = min(total, panel.currentTime + 0.5 * Double(self.settings.speechRate))
+            }
+            panel.updateProgress()
+        }
+    }
+
+    private func stopTTSProgressTimer() {
+        ttsProgressTimer?.invalidate()
+        ttsProgressTimer = nil
+    }
+
     private func handleTTSRange(_ range: NSRange) {
         guard tts.isSpeaking || tts.isPaused else { return }
         speakingRange = range
@@ -1021,8 +1075,9 @@ final class ReaderViewController: UIViewController {
         hideTTSBar()
         let bar = UIView()
         bar.backgroundColor = UIColor(hex: 0x2A2A2C, alpha: 0.94)
-        bar.layer.cornerRadius = 22
+        bar.layer.cornerRadius = 26
         let label = UILabel.make(text: "听书中 · \(book.title)", font: Fonts.regular(13), color: .white)
+        label.numberOfLines = 1
         let toggle = UIButton(type: .system)
         toggle.setImage(UIImage(systemName: "pause.fill"), for: .normal)
         toggle.tintColor = .white
@@ -1033,17 +1088,17 @@ final class ReaderViewController: UIViewController {
         speed.titleLabel?.font = Fonts.medium(12)
         speed.layer.borderColor = UIColor.white.withAlphaComponent(0.5).cgColor
         speed.layer.borderWidth = 0.5
-        speed.layer.cornerRadius = 10
+        speed.layer.cornerRadius = 11
         speed.addTarget(self, action: #selector(handleTTSOptionsTap), for: .touchUpInside)
         let stop = UIButton(type: .system)
         stop.setImage(UIImage(systemName: "xmark"), for: .normal)
         stop.tintColor = .white
         stop.addTarget(self, action: #selector(handleTTSStop), for: .touchUpInside)
         bar.addSubviews(label, speed, toggle, stop)
-        label.frame = CGRect(x: 16, y: 12, width: 150, height: 20)
-        speed.frame = CGRect(x: 168, y: 11, width: 46, height: 22)
-        toggle.frame = CGRect(x: 222, y: 10, width: 28, height: 24)
-        stop.frame = CGRect(x: 254, y: 10, width: 24, height: 24)
+        label.frame = CGRect(x: 18, y: 13, width: 180, height: 20)
+        speed.frame = CGRect(x: 202, y: 11, width: 48, height: 24)
+        toggle.frame = CGRect(x: 258, y: 10, width: 30, height: 26)
+        stop.frame = CGRect(x: 292, y: 10, width: 24, height: 24)
         view.addSubview(bar)
         ttsBar = bar
         ttsBarLabel = label
