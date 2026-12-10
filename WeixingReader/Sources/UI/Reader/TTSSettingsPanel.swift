@@ -1,7 +1,9 @@
 import UIKit
 
 /// 听书设置面板：语速 + 音色
-/// 音色直接来自内置的离线语音包（小雅 / 超文），不再使用占位名。
+///
+/// 音色为微信读书风格的 4 个在线神经网络语音（AI女声/男生 2025A/B）。
+/// 断网时自动回退到内置离线模型（小雅/超文）或系统语音。
 final class TTSSettingsPanel: UIViewController {
 
     var onChanged: ((ReaderSettings) -> Void)?
@@ -18,8 +20,7 @@ final class TTSSettingsPanel: UIViewController {
     private let voiceTitle = UILabel.make(text: "音色", font: Fonts.regular(14), color: Theme.textSecondary)
     private let voiceStack = UIStackView()
     private var voiceButtons: [UIButton] = []
-    /// 面板展示的音色列表
-    private var voices: [LocalTTS.Voice] = []
+    private var voices: [(id: String, name: String)] = []
 
     private static let rateSteps: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0]
 
@@ -71,11 +72,12 @@ final class TTSSettingsPanel: UIViewController {
     // MARK: - 音色
 
     private func buildVoiceButtons() {
-        voices = TTSPlayer.availableVoices()
+        // 微信读书风格 4 个在线音色
+        voices = TTSPlayer.onlineVoices.map { (id: $0.id, name: $0.name) }
 
         for (index, voice) in voices.enumerated() {
             let button = UIButton(type: .system)
-            button.setTitle(voice.displayName, for: .normal)
+            button.setTitle(voice.name, for: .normal)
             button.titleLabel?.font = Fonts.regular(15)
             button.tag = index
             button.layer.cornerRadius = 10
@@ -85,10 +87,9 @@ final class TTSSettingsPanel: UIViewController {
             button.addTarget(self, action: #selector(handleVoiceTap(_:)), for: .touchUpInside)
             button.heightAnchor.constraint(equalToConstant: 46).isActive = true
 
-            // 右侧状态标记：内置模型 / 系统语音
+            // 右侧音源标记
             let badge = UILabel.make(font: Fonts.regular(11), color: Theme.textTertiary, alignment: .right)
-            let ready = LocalTTS.isVoiceReady(voice)
-            badge.text = ready ? "离线" : "系统"
+            badge.text = "在线"
             badge.tag = 1000
             button.addSubview(badge)
             badge.translatesAutoresizingMaskIntoConstraints = false

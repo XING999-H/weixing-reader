@@ -2,31 +2,36 @@ import AVFoundation
 
 /// 听书控制器
 ///
-/// 音色来源统一为 `LocalTTS.Voice`（小雅 / 超文 —— 内置的离线神经网络语音包）。
-/// 如果设备上模型缺失或未链接 sherpa 框架，则自动回退到系统 AVSpeechSynthesizer。
+/// 三重音源，按优先级自动选择：
+///   1. 在线神经网络语音（RemoteTTS → 自建 edge-tts 服务器）—— 最自然，需联网
+///   2. 内置离线模型（LocalTTS → 小雅/超文 Piper）—— 离线可用
+///   3. 系统语音（AVSpeechSynthesizer）—— 最后兜底
 final class TTSPlayer: NSObject, @unchecked Sendable {
 
     private let synthesizer = AVSpeechSynthesizer()
     private var baseOffset: Int = 0
 
-    /// 当前朗读到的章节内字符范围
     var onRange: ((NSRange) -> Void)?
-    /// 本章朗读结束
     var onChapterFinished: (() -> Void)?
-    /// 朗读状态变化
     var onStateChanged: ((Bool) -> Void)?
 
     var isSpeaking: Bool {
-        if usingSystemVoice {
-            return synthesizer.isSpeaking
+        switch currentEngine {
+        case .remote: return RemoteTTS.shared.playing
+        case .local: return localPlaying
+        case .system: return synthesizer.isSpeaking
         }
-        return localPlaying
     }
 
     var isPaused: Bool { synthesizer.isPaused }
 
-    /// 当前是否在使用系统语音（而非离线模型）
-    private(set) var usingSystemVoice = true
+    /// 当前使用的音源
+    enum Engine { case remote, local, system }
+    private(set) var currentEngine: Engine = .system
+
+    /// 兼容旧属性名
+    var usingSystemVoice: Bool { currentEngine == .system }
+
     private var localPlaying = false
     private var currentVoiceID: String = ""
     private var currentRate: Float = 1.0
@@ -36,37 +41,48 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     override init() {
         super.init()
         synthesizer.delegate = self
-    }
-
-    // MARK: - 音色列表（供 UI 直接使用）
-
-    /// 可选的音色列表。优先返回内置神经网络语音；若不可用则返回系统语音兜底项。
-    static func availableVoices() -> [LocalTTS.Voice] {
-        let bundled = LocalTTS.Voice.all.filter { LocalTTS.isVoiceReady($0) }
-        if !bundled.isEmpty {
-            return bundled
+        // 在线语音失败 → 回退
+        RemoteTTS.shared.onFallback = { [weak self] in
+            guard let self = self, self.currentEngine == .remote else { return }
+            self.fallbackToLocalOrSystem()
         }
-        // 兜底：模型缺失时仍展示选项，但会在朗读时回退系统语音
-        return LocalTTS.Voice.all
     }
 
-    /// 默认音色 id
-    static var defaultVoiceID: String {
-        let voices = availableVoices()
-        return voices.first?.id ?? "xiao_ya"
+    // MARK: - 音色列表
+
+    /// 微信读书风格 4 个在线音色
+    static let onlineVoices: [(id: String, name: String)] = [
+        ("ai_female_2025a", "AI女声 2025A"),
+        ("ai_female_2025b", "AI女声 2025B"),
+        ("ai_male_2025a", "AI男生 2025A"),
+        ("ai_male_2025b", "AI男生 2025B")
+    ]
+
+    /// 离线音色（回退用）
+    static var offlineVoices: [LocalTTS.Voice] {
+        LocalTTS.Voice.all.filter { LocalTTS.isVoiceReady($0) }
     }
 
-    // MARK: - 系统语音解析（回退用）
+    /// 在线音色 id → 离线回退音色 id
+    static func offlineVoiceID(for voiceID: String) -> String {
+        let isMale = voiceID.contains("male") && !voiceID.contains("female")
+        if isMale, LocalTTS.Voice.named("chaowen") != nil, LocalTTS.isVoiceReady(LocalTTS.Voice.named("chaowen")!) {
+            return "chaowen"
+        }
+        return "xiao_ya"
+    }
+
+    static var defaultVoiceID: String { "ai_female_2025a" }
+
+    // MARK: - 系统语音（兜底）
 
     static func allChineseVoices() -> [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix("zh") }
+        AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("zh") }
     }
 
-    /// 按性别偏好挑一个系统语音（小雅→女声，超文→男声）
     static func systemVoice(for voiceID: String) -> AVSpeechSynthesisVoice? {
         let candidates = allChineseVoices()
-        let wantMale = voiceID.contains("chaowen") || voiceID.contains("male")
+        let wantMale = voiceID.contains("male") && !voiceID.contains("female")
         if #available(iOS 13.0, *) {
             if wantMale, let male = candidates.first(where: { $0.gender == .male }) {
                 return male
@@ -78,12 +94,10 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         return AVSpeechSynthesisVoice(language: "zh-CN") ?? candidates.first
     }
 
-    /// 系统语音的音高（让小雅听起来偏女、超文偏男）
     static func systemPitch(for voiceID: String) -> Float {
-        voiceID.contains("chaowen") || voiceID.contains("male") ? 0.88 : 1.06
+        voiceID.contains("male") && !voiceID.contains("female") ? 0.88 : 1.06
     }
 
-    /// 倍速值 → AVSpeechUtterance.rate
     static func avRate(fromMultiplier multiplier: Float) -> Float {
         let clamped = min(max(multiplier, 0.5), 3.0)
         return min(0.5 + (clamped - 1.0) * 0.16, 0.92)
@@ -91,7 +105,6 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
     // MARK: - 朗读
 
-    /// 从章节文本的 startOffset 处开始朗读
     func speak(chapterText: String,
                from startOffset: Int,
                rate: Float = 1.0,
@@ -108,34 +121,71 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         currentVoiceID = voiceID ?? TTSPlayer.defaultVoiceID
         currentRate = rate
 
-        // 1) 优先使用内置离线神经网络语音
-        if LocalTTS.shared.isAvailable,
-           LocalTTS.Voice.named(currentVoiceID) != nil,
-           LocalTTS.isVoiceReady(LocalTTS.Voice.named(currentVoiceID)!) {
-            let started = LocalTTS.shared.speak(
-                text: remaining,
-                voiceID: currentVoiceID,
-                rate: rate,
-                onFinished: { [weak self] in
-                    guard let self = self, !self.usingSystemVoice else { return }
-                    self.localPlaying = false
-                    self.onChapterFinished?()
-                }
-            )
-            if started {
-                usingSystemVoice = false
-                localPlaying = true
-                onStateChanged?(true)
+        // 1) 在线神经网络语音（先探测，不可达直接跳过）
+        RemoteTTS.shared.isAvailable { [weak self] reachable in
+            guard let self = self else { return }
+            if reachable, self.startRemote(remaining) {
                 return
             }
+            // 2) 离线模型
+            if self.startLocal(remaining) {
+                return
+            }
+            // 3) 系统语音
+            self.startSystem(remaining)
         }
+    }
 
-        // 2) 回退：系统语音（音高按性别调整，至少有男女差异）
-        usingSystemVoice = true
+    /// 在线语音
+    private func startRemote(_ text: String) -> Bool {
+        let started = RemoteTTS.shared.speak(
+            text: text,
+            voiceID: currentVoiceID,
+            speed: currentRate
+        ) { [weak self] in
+            guard let self = self, self.currentEngine == .remote else { return }
+            self.onChapterFinished?()
+        }
+        if started {
+            currentEngine = .remote
+            localPlaying = false
+            onStateChanged?(true)
+        }
+        return started
+    }
+
+    /// 离线模型
+    private func startLocal(_ text: String) -> Bool {
+        let offlineID = TTSPlayer.offlineVoiceID(for: currentVoiceID)
+        guard LocalTTS.shared.isAvailable,
+              let voice = LocalTTS.Voice.named(offlineID),
+              LocalTTS.isVoiceReady(voice) else {
+            return false
+        }
+        let started = LocalTTS.shared.speak(
+            text: text,
+            voiceID: offlineID,
+            rate: currentRate
+        ) { [weak self] in
+            guard let self = self, self.currentEngine == .local else { return }
+            self.localPlaying = false
+            self.onChapterFinished?()
+        }
+        if started {
+            currentEngine = .local
+            localPlaying = true
+            onStateChanged?(true)
+        }
+        return started
+    }
+
+    /// 系统语音
+    private func startSystem(_ text: String) {
+        currentEngine = .system
         localPlaying = false
-        let utterance = AVSpeechUtterance(string: remaining)
+        let utterance = AVSpeechUtterance(string: text)
         utterance.voice = TTSPlayer.systemVoice(for: currentVoiceID)
-        utterance.rate = TTSPlayer.avRate(fromMultiplier: rate)
+        utterance.rate = TTSPlayer.avRate(fromMultiplier: currentRate)
         utterance.pitchMultiplier = TTSPlayer.systemPitch(for: currentVoiceID)
         utterance.volume = 1.0
         utterance.postUtteranceDelay = 0.12
@@ -143,7 +193,17 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         onStateChanged?(true)
     }
 
-    /// 切换音色：如果正在朗读，用新音色从当前位置重读
+    /// 在线失败时降级
+    private func fallbackToLocalOrSystem() {
+        RemoteTTS.shared.stop()
+        let nsText = currentText as NSString
+        guard nsText.length > currentOffset else { return }
+        let remaining = nsText.substring(from: currentOffset)
+        if startLocal(remaining) { return }
+        startSystem(remaining)
+    }
+
+    /// 切换音色：朗读中则从当前位置用新音色重读
     func switchVoice(to voiceID: String) {
         let wasSpeaking = isSpeaking || isPaused
         let text = currentText
@@ -160,28 +220,35 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     }
 
     func pause() {
-        if usingSystemVoice {
-            guard synthesizer.isSpeaking, !synthesizer.isPaused else { return }
-            synthesizer.pauseSpeaking(at: .word)
-        } else {
+        switch currentEngine {
+        case .remote:
+            RemoteTTS.shared.pause()
+        case .local:
             LocalTTS.shared.pause()
             localPlaying = false
+        case .system:
+            guard synthesizer.isSpeaking, !synthesizer.isPaused else { return }
+            synthesizer.pauseSpeaking(at: .word)
         }
         onStateChanged?(false)
     }
 
     func resume() {
-        if usingSystemVoice {
-            guard synthesizer.isPaused else { return }
-            synthesizer.continueSpeaking()
-        } else {
+        switch currentEngine {
+        case .remote:
+            RemoteTTS.shared.resume()
+        case .local:
             LocalTTS.shared.resume()
             localPlaying = true
+        case .system:
+            guard synthesizer.isPaused else { return }
+            synthesizer.continueSpeaking()
         }
         onStateChanged?(true)
     }
 
     func stop() {
+        RemoteTTS.shared.stop()
         LocalTTS.shared.stop()
         localPlaying = false
         if synthesizer.isSpeaking || synthesizer.isPaused {
@@ -211,6 +278,7 @@ extension TTSPlayer: AVSpeechSynthesizerDelegate {
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        guard currentEngine == .system else { return }
         DispatchQueue.main.async { [weak self] in
             self?.onChapterFinished?()
         }

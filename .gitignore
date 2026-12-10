@@ -32,3 +32,5 @@ WeixingReader/Resources/TTSModels/**/lexicon.txt
 
 # sherpa-onnx 预编译框架产物
 Frameworks/*.xcframework
+# DSH 插件调试与自测产物（不纳入版本库）
+.dsh-plugins/
