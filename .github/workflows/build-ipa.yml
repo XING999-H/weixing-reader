@@ -228,7 +228,7 @@ jobs:
           cp ~/Library/Logs/DiagnosticReports/*WeixingReader*.ips screenshots/diagnostics/ 2>/dev/null || true
           xcrun simctl spawn booted log show --last 4m --style compact --predicate 'process == "WeixingReader"' > screenshots/diagnostics/weixing.log 2>&1 || true
           echo "=== 验证内置字体注册 ==="
-          xcrun simctl spawn booted log show --last 5m --style compact --predicate 'eventMessage CONTAINS "[FONT]"' > screenshots/diagnostics/font-check.txt 2>&1 || true
+          xcrun simctl spawn booted log show --last 5m --style compact --predicate 'eventMessage CONTAINS "[FONT]" OR eventMessage CONTAINS "[TTS]"' > screenshots/diagnostics/font-check.txt 2>&1 || true
           cat screenshots/diagnostics/font-check.txt || true
           if grep -q "TsangerJinKai registered" screenshots/diagnostics/font-check.txt; then
             echo "FONT_OK: 仓耳今楷已成功注册"

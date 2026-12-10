@@ -181,7 +181,7 @@ enum ReaderFontFamily: String, Codable, CaseIterable {
     /// 候选字体名（依次尝试，取第一个可用的）
     var fontNameCandidates: [String] {
         switch self {
-        case .cangerjinkai: return ["TsangerJinKai02-W04", "TsangerJinKai02", "TsangerJinKai"]
+        case .cangerjinkai: return ["TsangerJinKai02-W04", "TsangerJinKai02", "TsangerJinKai", "TsangerJinKai02-W04-Regular"]
         case .system: return ["PingFangSC-Regular", "PingFang SC"]
         case .songti: return ["SongtiSC-Regular", "STSongti-SC-Regular", "STSong", "Songti SC"]
         case .kaiti: return ["KaitiSC-Regular", "STKaiti-SC-Regular", "STKaiti", "Kaiti SC"]

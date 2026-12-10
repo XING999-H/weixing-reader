@@ -3,9 +3,24 @@ import UIKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
 
+    /// 启动时检查离线 TTS 可用性（CI 可通过 simctl log 验证）
+    private func logTTSStatus() {
+        let compiled = LocalTTS.isCompiledWithSherpa
+        let ready = LocalTTS.isAvailable
+        var details: [String] = []
+        for voice in LocalTTS.Voice.all {
+            let modelOK = LocalTTS.isModelBundled(voice)
+            details.append("\(voice.id)=\(modelOK ? "model" : "nomodel")")
+        }
+        print("[TTS] compiledWithSherpa=\(compiled) available=\(ready) voices=[\(details.joined(separator: ","))]")
+        #if DEBUG
+        NSLog("[TTS] compiledWithSherpa=%d available=%d voices=%@", compiled ? 1 : 0, ready ? 1 : 0, details.joined(separator: ","))
+        #endif
+    }
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         logBundledFonts()
+        logTTSStatus()
         LibraryStore.shared.bootstrapIfNeeded()
         return true
     }
