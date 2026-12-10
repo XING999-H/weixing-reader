@@ -401,7 +401,7 @@ final class ReaderViewController: UIViewController {
             let bw: CGFloat = 48
             let bh: CGFloat = 48
             var btnBottom = bottomBarTop - 16
-            if ttsBar != nil { btnBottom = bottomBarTop - 66 }
+            // ttsBar 已移除，无需避让
             btn.frame = CGRect(x: width - bw - 16,
                                y: btnBottom - bh,
                                width: bw, height: bh)
@@ -749,7 +749,7 @@ final class ReaderViewController: UIViewController {
         setBarsVisible(false)
         dismissOverlays()
         // 微信读书风格面板：亮度条 + 颜色 + 背景 + 字号 + 字体 + 底部工具行
-        let panelHeight: CGFloat = 330 + view.safeAreaInsets.bottom
+        let panelHeight: CGFloat = 360 + view.safeAreaInsets.bottom
         let panel = ReaderFontPanel(settings: settings)
         panel.frame = CGRect(x: 0, y: view.bounds.height, width: view.bounds.width, height: panelHeight)
         panel.onClose = { [weak self] in self?.dismissOverlays() }
@@ -861,20 +861,8 @@ final class ReaderViewController: UIViewController {
     }
 
     @objc private func handleTTSTap() {
-        if tts.isSpeaking || tts.isPaused {
-            tts.stop()
-            speakingRange = nil
-            hideTTSBar()
-            refreshVisiblePages()
-            showToast("已停止听书")
-            return
-        }
-        guard !chapters.isEmpty,
-              let layout = layouts[currentLocation.chapterIndex],
-              currentLocation.pageIndex < layout.pages.count else { return }
-        let offset = layout.pages[currentLocation.pageIndex].charStart
-        startSpeaking(chapterIndex: currentLocation.chapterIndex, from: offset)
-        showTTSBar()
+        // 底部栏/悬浮「听书」按钮：直接打开听书面板（不再弹横条）
+        handleTTSOptionsTap()
     }
 
     /// 统一的听书启动入口：朗读当前章节 + 应用语速与音色
@@ -890,9 +878,8 @@ final class ReaderViewController: UIViewController {
 
     /// 听书面板：语速 / 音色
     @objc private func handleTTSOptionsTap() {
-        // 先暂停当前朗读，打开全屏听书面板
+        // 打开听书面板：朗读继续，不清空播放
         let wasPlaying = tts.isSpeaking && !tts.isPaused
-        if tts.isSpeaking || tts.isPaused { tts.stop() }
 
         let chapterIdx = currentLocation.chapterIndex
         let chapter = chapterIdx >= 0 && chapterIdx < chapters.count ? chapters[chapterIdx] : nil
@@ -923,7 +910,7 @@ final class ReaderViewController: UIViewController {
             guard let self = self else { return }
             self.activeTTSPanel = nil
             self.stopTTSProgressTimer()
-            if self.tts.isSpeaking || self.tts.isPaused { self.showTTSBar() }
+            // 收起面板：朗读继续，悬浮按钮显示暂停态
         }
         // 显式关闭听书：才真正停止朗读
         panel.onStopListening = { [weak self] in
@@ -1120,58 +1107,13 @@ final class ReaderViewController: UIViewController {
         }
     }
 
-    private func showTTSBar() {
-        hideTTSBar()
-        let bar = UIView()
-        bar.backgroundColor = UIColor(hex: 0x2A2A2C, alpha: 0.94)
-        bar.layer.cornerRadius = 26
-        let label = UILabel.make(text: "听书中 · \(book.title)", font: Fonts.regular(13), color: .white)
-        label.numberOfLines = 1
-        let toggle = UIButton(type: .system)
-        toggle.setImage(UIImage(systemName: "pause.fill"), for: .normal)
-        toggle.tintColor = .white
-        toggle.addTarget(self, action: #selector(handleTTSPlayPause), for: .touchUpInside)
-        let speed = UIButton(type: .system)
-        speed.setTitle(String(format: "%.1fx", settings.speechRate), for: .normal)
-        speed.setTitleColor(.white, for: .normal)
-        speed.titleLabel?.font = Fonts.medium(12)
-        speed.layer.borderColor = UIColor.white.withAlphaComponent(0.5).cgColor
-        speed.layer.borderWidth = 0.5
-        speed.layer.cornerRadius = 11
-        speed.addTarget(self, action: #selector(handleTTSOptionsTap), for: .touchUpInside)
-        let stop = UIButton(type: .system)
-        stop.setImage(UIImage(systemName: "xmark"), for: .normal)
-        stop.tintColor = .white
-        stop.addTarget(self, action: #selector(handleTTSStop), for: .touchUpInside)
-        bar.addSubviews(label, speed, toggle, stop)
-        label.frame = CGRect(x: 18, y: 13, width: 180, height: 20)
-        speed.frame = CGRect(x: 202, y: 11, width: 48, height: 24)
-        toggle.frame = CGRect(x: 258, y: 10, width: 30, height: 26)
-        stop.frame = CGRect(x: 292, y: 10, width: 24, height: 24)
-        view.addSubview(bar)
-        ttsBar = bar
-        ttsBarLabel = label
-        ttsToggleButton = toggle
-        ttsSpeedButton = speed
-        layoutBars()
-    }
+    private func showTTSBar() { }
 
-    private func updateTTSBar(playing: Bool) {
-        guard let button = ttsToggleButton else { return }
-        button.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill"), for: .normal)
-    }
+    private func updateTTSBar(playing: Bool) { }
 
-    private func hideTTSBar() {
-        ttsBar?.removeFromSuperview()
-        ttsBar = nil
-        ttsBarLabel = nil
-        ttsToggleButton = nil
-        ttsSpeedButton = nil
-    }
+    private func hideTTSBar() { }
 
-    private func refreshTTSBarRate() {
-        ttsSpeedButton?.setTitle(String(format: "%.1fx", settings.speechRate), for: .normal)
-    }
+    private func refreshTTSBarRate() { }
 
     @objc private func handleTTSPlayPause() {
         tts.togglePause()

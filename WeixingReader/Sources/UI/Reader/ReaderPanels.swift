@@ -608,14 +608,14 @@ final class ReaderFontPanel: UIView {
         }
 
         // 字号
-        let sizeTop = bgTop + cardH + 16
+        let sizeTop = bgTop + cardH + 10
         fontTitle.frame = CGRect(x: 20, y: sizeTop + 6, width: 41, height: 18)
         sizeMinus.frame = CGRect(x: 70, y: sizeTop, width: 44, height: 32)
         sizeValue.frame = CGRect(x: 118, y: sizeTop + 6, width: 44, height: 20)
         sizePlus.frame = CGRect(x: 166, y: sizeTop, width: 44, height: 32)
 
-        // 字体
-        let faceTop = sizeTop + 44
+        // 字体（紧接字号，确保不与底部工具栏重叠）
+        let faceTop = sizeTop + 38
         faceTitle.frame = CGRect(x: 20, y: faceTop + 8, width: 41, height: 18)
         faceScroll.frame = CGRect(x: 70, y: faceTop, width: width - 90, height: 34)
         faceStack.frame = CGRect(x: 0, y: 0, width: faceStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width, height: 34)
