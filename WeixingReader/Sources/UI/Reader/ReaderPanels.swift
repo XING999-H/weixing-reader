@@ -1,690 +1,514 @@
 import UIKit
 
-enum ReaderSelectionAction {
-    case highlight
-    case note
-    case copyText
-    case cancel
-}
+// MARK: - 划词菜单
 
-/// 长按选中文字后的浮动操作条
 final class ReaderSelectionMenu: UIView {
 
     var onAction: ((ReaderSelectionAction) -> Void)?
 
+    private let stack = UIStackView()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = UIColor(hex: 0x2B2B2E, alpha: 0.97)
-        layer.cornerRadius = 8
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.25
-        layer.shadowRadius = 8
-        layer.shadowOffset = CGSize(width: 0, height: 4)
-
-        let items: [(String, ReaderSelectionAction)] = [
-            ("划线", .highlight),
-            ("想法", .note),
-            ("复制", .copyText)
-        ]
-        let stack = UIStackView()
+        backgroundColor = UIColor(hex: 0x2A2A2C, alpha: 0.96)
+        layer.cornerRadius = 10
         stack.axis = .horizontal
         stack.distribution = .fillEqually
-        for item in items {
-            let button = UIButton(type: .system)
-            button.setTitle(item.0, for: .normal)
-            button.setTitleColor(.white, for: .normal)
-            button.titleLabel?.font = Fonts.regular(14)
-            button.tag = items.firstIndex(where: { $0.1 == item.1 }) ?? 0
-            button.addTarget(self, action: #selector(handleTap(_:)), for: .touchUpInside)
-            stack.addArrangedSubview(button)
-        }
+        stack.spacing = 0
         addSubview(stack)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
+
+        let actions: [(String, String, ReaderSelectionAction)] = [
+            ("highlighter", "划线", .highlight),
+            ("text.bubble", "想法", .note),
+            ("doc.on.doc", "复制", .copy),
+            ("square.and.arrow.up", "分享", .share)
+        ]
+        for item in actions {
+            let b = UIButton(type: .system)
+            b.setImage(UIImage(systemName: item.0), for: .normal)
+            b.tintColor = .white
+            b.setTitle(" " + item.1, for: .normal)
+            b.setTitleColor(.white, for: .normal)
+            b.titleLabel?.font = Fonts.regular(12)
+            b.tag = actions.firstIndex(where: { $0.2 == item.2 }) ?? 0
+            b.addTarget(self, action: #selector(handleTap(_:)), for: .touchUpInside)
+            stack.addArrangedSubview(b)
+        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        stack.frame = bounds.insetBy(dx: 4, dy: 4)
+    }
+
     @objc private func handleTap(_ sender: UIButton) {
-        let actions: [ReaderSelectionAction] = [.highlight, .note, .copyText]
-        let index = min(max(sender.tag, 0), actions.count - 1)
-        onAction?(actions[index])
+        let all: [ReaderSelectionAction] = [.highlight, .note, .copy, .share]
+        guard sender.tag < all.count else { return }
+        onAction?(all[sender.tag])
     }
 }
 
-/// 目录 / 书签 / 笔记 面板（从左侧滑出）
-final class ReaderCatalogPanel: UIView {
+// MARK: - 目录面板
 
-    var onClose: (() -> Void)?
+/// 微信读书风格目录面板
+/// 顶部：搜索框 + 「目录」「Ai 大纲」分段
+/// 列表：章节名 + 页码 + 当前读到标记
+final class ReaderCatalogPanel: ReaderBottomPanel {
+
+    /// 选择章节
     var onSelectChapter: ((Int) -> Void)?
     var onSelectBookmark: ((Bookmark) -> Void)?
     var onSelectHighlight: ((Highlight) -> Void)?
 
-    private let titleLabel = UILabel.make(text: "目录", font: Fonts.semibold(17), color: Theme.textPrimary)
-    private let closeButton = UIButton(type: .system)
-    private let segmentedControl = UISegmentedControl(items: ["目录", "书签", "笔记"])
-    private let tableView = UITableView(frame: .zero, style: .plain)
+    override class var preferredHeight: CGFloat { 520 }
 
-    private var theme: ReaderTheme = Theme.readerThemes[0]
+    private let searchBar = UISearchBar()
+    private let segmented = ReaderSegmentedControl(titles: ["目录", "Ai 大纲"])
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let bookTitleLabel = UILabel()
+
     private var chapterTitles: [String] = []
     private var currentChapter: Int = 0
     private var bookmarks: [Bookmark] = []
     private var highlights: [Highlight] = []
-    private var mode: Int = 0
-
-    init() {
-        super.init(frame: .zero)
-        backgroundColor = Theme.card
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.18
-        layer.shadowRadius = 12
-
-        closeButton.setImage(UIImage(systemName: "xmark"), for: .normal)
-        closeButton.tintColor = Theme.textSecondary
-        closeButton.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
-
-        segmentedControl.selectedSegmentIndex = 0
-        segmentedControl.addTarget(self, action: #selector(handleSegmentChanged), for: .valueChanged)
-
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.backgroundColor = .clear
-        tableView.separatorColor = Theme.divider
-        tableView.register(ReaderCatalogCell.self, forCellReuseIdentifier: "ReaderCatalogCell")
-
-        addSubviews(titleLabel, closeButton, segmentedControl, tableView)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    private var theme: ReaderTheme = Theme.readerTheme(at: 0)
+    private var currentTab: Int = 0
+    private var panelTitle: String = "目录"
 
     func configure(theme: ReaderTheme,
                    chapterTitles: [String],
                    currentChapter: Int,
                    bookmarks: [Bookmark],
-                   highlights: [Highlight]) {
+                   highlights: [Highlight],
+                   bookTitle: String = "",
+                   panelTitle: String = "") {
         self.theme = theme
         self.chapterTitles = chapterTitles
         self.currentChapter = currentChapter
         self.bookmarks = bookmarks
         self.highlights = highlights
-        applyTheme()
+        self.panelTitle = panelTitle
+        bookTitleLabel.text = bookTitle
+        buildUI()
+        tableView.reloadData()
+    }
+
+    private func buildUI() {
+        if searchBar.superview == nil {
+            searchBar.placeholder = "搜本书"
+            searchBar.searchBarStyle = .minimal
+            searchBar.backgroundImage = UIImage()
+            contentContainer.addSubview(searchBar)
+            segmented.onSelect = { [weak self] idx in
+                self?.currentTab = idx
+                self?.tableView.reloadData()
+            }
+            contentContainer.addSubview(segmented)
+            tableView.dataSource = self
+            tableView.delegate = self
+            tableView.separatorInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
+            tableView.register(ReaderCatalogCell.self, forCellReuseIdentifier: "cell")
+            tableView.backgroundColor = .clear
+            tableView.rowHeight = 52
+            contentContainer.addSubview(tableView)
+        }
         tableView.reloadData()
     }
 
     func selectTab(_ index: Int) {
-        guard index >= 0, index < segmentedControl.numberOfSegments else { return }
-        segmentedControl.selectedSegmentIndex = index
-        mode = index
+        currentTab = index
+        segmented.setSelected(index, animated: false)
         tableView.reloadData()
     }
 
-    private func applyTheme() {
-        backgroundColor = theme.isDark ? UIColor(hex: 0x202023) : theme.barBackground
-        titleLabel.textColor = theme.text
-        closeButton.tintColor = theme.secondaryText
-        segmentedControl.backgroundColor = theme.isDark ? UIColor(hex: 0x2C2C30) : UIColor.white.withAlphaComponent(0.6)
-        segmentedControl.selectedSegmentTintColor = Theme.green
-        segmentedControl.setTitleTextAttributes([.foregroundColor: theme.secondaryText, .font: Fonts.regular(13)], for: .normal)
-        segmentedControl.setTitleTextAttributes([.foregroundColor: UIColor.white, .font: Fonts.medium(13)], for: .selected)
-        tableView.separatorColor = theme.isDark ? UIColor(hex: 0x333338) : Theme.divider
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let width = bounds.width
-        closeButton.frame = CGRect(x: width - 44, y: 8, width: 36, height: 36)
-        titleLabel.frame = CGRect(x: 20, y: 12, width: width - 80, height: 24)
-        segmentedControl.frame = CGRect(x: 16, y: 52, width: width - 32, height: 32)
-        tableView.frame = CGRect(x: 0, y: 96, width: width, height: bounds.height - 96)
-    }
-
-    @objc private func handleClose() {
-        onClose?()
-    }
-
-    @objc private func handleSegmentChanged() {
-        mode = segmentedControl.selectedSegmentIndex
-        tableView.reloadData()
-        tableView.setContentOffset(.zero, animated: false)
+    override func layoutContent() {
+        let w = contentContainer.bounds.width
+        searchBar.frame = CGRect(x: 8, y: 0, width: w * 0.5 - 8, height: 40)
+        segmented.frame = CGRect(x: w * 0.5, y: 6, width: w * 0.5 - 16, height: 32)
+        tableView.frame = CGRect(x: 0, y: 48, width: w, height: contentContainer.bounds.height - 48)
     }
 }
 
 extension ReaderCatalogPanel: UITableViewDataSource, UITableViewDelegate {
 
-    func numberOfSections(in tableView: UITableView) -> Int { 1 }
-
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch mode {
-        case 0: return chapterTitles.count
-        case 1: return bookmarks.count
-        default: return highlights.count
-        }
-    }
-
-    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        mode == 0 ? 50 : 70
+        chapterTitles.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "ReaderCatalogCell", for: indexPath) as! ReaderCatalogCell
-        switch mode {
-        case 0:
-            cell.configure(title: chapterTitles[indexPath.row],
-                           detail: nil,
-                           highlight: indexPath.row == currentChapter,
-                           theme: theme)
-        case 1:
-            let bookmark = bookmarks[indexPath.row]
-            cell.configure(title: bookmark.chapterTitle,
-                           detail: bookmark.excerpt,
-                           highlight: bookmark.chapterIndex == currentChapter,
-                           theme: theme)
-        default:
-            let highlight = highlights[indexPath.row]
-            cell.configure(title: highlight.note?.isEmpty == false ? highlight.note! : highlight.text,
-                           detail: highlight.text,
-                           highlight: highlight.chapterIndex == currentChapter,
-                           theme: theme)
-        }
+        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
+        let isCurrent = indexPath.row == currentChapter
+        var config = cell.defaultContentConfiguration()
+        config.text = chapterTitles[indexPath.row]
+        config.textProperties.font = isCurrent ? Fonts.medium(15) : Fonts.regular(15)
+        config.textProperties.color = isCurrent ? UIColor(hex: 0x2B7FE8) : UIColor(hex: 0x1A1A1A)
+        cell.contentConfiguration = config
+        cell.backgroundColor = .clear
+        cell.accessoryType = .none
+        cell.textLabel?.textAlignment = .left
         return cell
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: false)
-        switch mode {
-        case 0:
-            onSelectChapter?(indexPath.row)
-        case 1:
-            onSelectBookmark?(bookmarks[indexPath.row])
-        default:
-            onSelectHighlight?(highlights[indexPath.row])
-        }
+        tableView.deselectRow(at: indexPath, animated: true)
+        onSelectChapter?(indexPath.row)
     }
 }
 
-private final class ReaderCatalogCell: UITableViewCell {
+final class ReaderCatalogCell: UITableViewCell { }
 
-    private let titleLabel = UILabel.make(font: Fonts.regular(15), color: Theme.textPrimary)
-    private let detailLabel = UILabel.make(font: Fonts.regular(12), color: Theme.textSecondary, lines: 2)
+// MARK: - 进度面板
 
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        selectionStyle = .none
-        backgroundColor = .clear
-        contentView.addSubviews(titleLabel, detailLabel)
-    }
+/// 微信读书风格进度面板
+/// 47% / 8分钟 / 0条 三栏 + 阅读明细 + 开启自动翻页
+final class ReaderProgressPanel: ReaderBottomPanel {
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let width = contentView.bounds.width - 40
-        titleLabel.frame = CGRect(x: 20, y: 8, width: width, height: 22)
-        detailLabel.frame = CGRect(x: 20, y: 30, width: width, height: 34)
-    }
-
-    func configure(title: String, detail: String?, highlight: Bool, theme: ReaderTheme) {
-        titleLabel.text = title
-        titleLabel.textColor = highlight ? Theme.green : theme.text
-        detailLabel.text = detail
-        detailLabel.textColor = theme.secondaryText
-        detailLabel.isHidden = detail == nil
-    }
-}
-
-/// 阅读进度面板
-final class ReaderProgressPanel: UIView {
-
-    var onClose: (() -> Void)?
     var onJump: ((Double) -> Void)?
+    var onToggleAutoRead: (() -> Void)?
+    var onOpenDetail: (() -> Void)?
 
-    private let titleLabel = UILabel.make(text: "阅读进度", font: Fonts.semibold(17), color: Theme.textPrimary)
-    private let infoLabel = UILabel.make(font: Fonts.regular(13), color: Theme.textSecondary)
-    private let percentLabel = UILabel.make(font: Fonts.bold(26), color: Theme.green)
-    private let slider = UISlider()
-    private let firstLabel = UILabel.make(text: "第一章", font: Fonts.regular(11), color: Theme.textTertiary)
-    private let lastLabel = UILabel.make(text: "全书完", font: Fonts.regular(11), color: Theme.textTertiary, alignment: .right)
-    private let jumpButton = UIButton.make(title: "跳转到此进度")
-    private var theme: ReaderTheme = Theme.readerThemes[0]
+    override class var preferredHeight: CGFloat { 300 }
 
-    init() {
-        super.init(frame: .zero)
-        layer.cornerRadius = 16
-        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        clipsToBounds = true
+    private let percentLabel = UILabel()
+    private let timeLabel = UILabel()
+    private let notesLabel = UILabel()
+    private let percentSub = UILabel()
+    private let timeSub = UILabel()
+    private let notesSub = UILabel()
+    private let slider = ReaderThinSlider()
+    private let leftArrow = UIButton(type: .system)
+    private let rightArrow = UIButton(type: .system)
+    private let detailButton = UIButton(type: .system)
+    private let autoReadButton = UIButton(type: .system)
 
-        percentLabel.textAlignment = .center
-        slider.minimumTrackTintColor = Theme.green
-        slider.addTarget(self, action: #selector(handleSliderChanged), for: .valueChanged)
-        jumpButton.addTarget(self, action: #selector(handleJump), for: .touchUpInside)
-
-        addSubviews(titleLabel, infoLabel, percentLabel, slider, firstLabel, lastLabel, jumpButton)
+    func configure(progress: Double, readingMinutes: Int, noteCount: Int, isAutoReading: Bool) {
+        if percentLabel.superview == nil { buildUI() }
+        percentLabel.text = "\(Int(progress * 100))%"
+        timeLabel.text = "\(readingMinutes)分钟"
+        notesLabel.text = "\(noteCount)条"
+        slider.setValue(progress)
+        autoReadButton.setTitle(isAutoReading ? "停止自动翻页" : "开启自动翻页", for: .normal)
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    private func buildUI() {
+        let labels: [(UILabel, UILabel, String)] = [
+            (percentLabel, percentSub, "约\(0)分钟后读完"),
+            (timeLabel, timeSub, "阅读时长"),
+            (notesLabel, notesSub, "笔记")
+        ]
+        for (main, sub, _) in labels {
+            main.font = Fonts.medium(22)
+            main.textColor = UIColor(hex: 0x1A1A1A)
+            main.textAlignment = .center
+            contentContainer.addSubview(main)
+            sub.font = Fonts.regular(11)
+            sub.textColor = UIColor(hex: 0x8A8A8E)
+            sub.textAlignment = .center
+            contentContainer.addSubview(sub)
+        }
+        percentSub.text = "约0分钟后读完"
+        timeSub.text = "阅读时长"
+        notesSub.text = "笔记"
+
+        leftArrow.setImage(UIImage(systemName: "chevron.left"), for: .normal)
+        leftArrow.tintColor = UIColor(hex: 0x8A8A8E)
+        leftArrow.addTarget(self, action: #selector(handleLeft), for: .touchUpInside)
+        contentContainer.addSubview(leftArrow)
+
+        rightArrow.setImage(UIImage(systemName: "chevron.right"), for: .normal)
+        rightArrow.tintColor = UIColor(hex: 0x8A8A8E)
+        rightArrow.addTarget(self, action: #selector(handleRight), for: .touchUpInside)
+        contentContainer.addSubview(rightArrow)
+
+        slider.onValueChanged = { [weak self] v in
+            self?.percentLabel.text = "\(Int(v * 100))%"
+        }
+        contentContainer.addSubview(slider)
+
+        for btn in [detailButton, autoReadButton] {
+            btn.setTitleColor(UIColor(hex: 0x3A3A3C), for: .normal)
+            btn.titleLabel?.font = Fonts.regular(14)
+            btn.backgroundColor = UIColor(hex: 0xE8E8ED)
+            btn.layer.cornerRadius = 20
+            contentContainer.addSubview(btn)
+        }
+        detailButton.setTitle("阅读明细", for: .normal)
+        detailButton.addTarget(self, action: #selector(handleDetail), for: .touchUpInside)
+        autoReadButton.setTitle("开启自动翻页", for: .normal)
+        autoReadButton.addTarget(self, action: #selector(handleAuto), for: .touchUpInside)
     }
 
-    func configure(theme: ReaderTheme, progress: Double, info: String) {
-        self.theme = theme
-        backgroundColor = theme.barBackground
-        titleLabel.textColor = theme.text
-        infoLabel.textColor = theme.secondaryText
-        firstLabel.textColor = theme.secondaryText
-        lastLabel.textColor = theme.secondaryText
-        infoLabel.text = info
-        slider.value = Float(max(0, min(1, progress)))
-        updatePercentLabel()
+    override func layoutContent() {
+        let w = contentContainer.bounds.width
+        let colW = w / 3
+        let rowH: CGFloat = 52
+        let cols = [percentLabel, timeLabel, notesLabel]
+        let subs = [percentSub, timeSub, notesSub]
+        for i in 0..<3 {
+            cols[i].frame = CGRect(x: colW * CGFloat(i), y: 8, width: colW, height: 28)
+            subs[i].frame = CGRect(x: colW * CGFloat(i), y: 36, width: colW, height: 16)
+        }
+
+        let sliderY = rowH + 20
+        leftArrow.frame = CGRect(x: 12, y: sliderY - 8, width: 32, height: 32)
+        rightArrow.frame = CGRect(x: w - 44, y: sliderY - 8, width: 32, height: 32)
+        slider.frame = CGRect(x: 52, y: sliderY, width: w - 104, height: 30)
+
+        let btnY = sliderY + 44
+        let btnW = (w - 40) / 2
+        detailButton.frame = CGRect(x: 16, y: btnY, width: btnW - 6, height: 40)
+        autoReadButton.frame = CGRect(x: 16 + btnW + 6, y: btnY, width: btnW - 6, height: 40)
     }
 
-    private func updatePercentLabel() {
-        percentLabel.text = "\(Int(slider.value * 100))%"
-    }
-
-    @objc private func handleSliderChanged() {
-        updatePercentLabel()
-    }
-
-    @objc private func handleJump() {
-        onJump?(Double(slider.value))
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let width = bounds.width
-        titleLabel.frame = CGRect(x: 24, y: 20, width: 160, height: 24)
-        infoLabel.frame = CGRect(x: width - 224, y: 22, width: 200, height: 20)
-        percentLabel.frame = CGRect(x: 24, y: 50, width: width - 48, height: 34)
-        slider.frame = CGRect(x: 24, y: 96, width: width - 48, height: 32)
-        firstLabel.frame = CGRect(x: 24, y: 126, width: 80, height: 16)
-        lastLabel.frame = CGRect(x: width - 104, y: 126, width: 80, height: 16)
-        jumpButton.frame = CGRect(x: 24, y: 152, width: width - 48, height: 40)
-        jumpButton.layer.cornerRadius = 8
-    }
+    @objc private func handleLeft() { onJump?(-0.05) }
+    @objc private func handleRight() { onJump?(0.05) }
+    @objc private func handleDetail() { onOpenDetail?() }
+    @objc private func handleAuto() { onToggleAutoRead?() }
 }
 
-import UIKit
+// MARK: - 字体/排版面板
 
-/// 微信读书风格的阅读设置面板：
-/// 顶部亮度条 / 颜色（白、黄、绿、黑）/ 背景（纯色、纸张纹样）/ 底部工具行
-final class ReaderFontPanel: UIView {
+/// 微信读书风格排版面板
+/// A—●—A 字号 + 边距 + 行距 + 仓耳今楷/首行顶格/仿真翻页
+final class ReaderFontPanel: ReaderBottomPanel {
 
-    var onClose: (() -> Void)?
     var onSettingsChanged: ((ReaderSettings) -> Void)?
-    /// 底部工具行回调：0=目录 1=翻页 2=字体 3=听书 4=更多
-    var onToolTap: ((Int) -> Void)?
 
-    private var settings: ReaderSettings
+    override class var preferredHeight: CGFloat { 340 }
 
-    // 顶部
-    private let brightnessSlider = UISlider()
-    private let brightnessIcon = UIImageView(image: UIImage(systemName: "sun.max.fill"))
+    private var settings: ReaderSettings = ReaderSettings()
 
-    // 颜色
-    private let colorTitle = UILabel.make(text: "颜色", font: Fonts.regular(13), color: Theme.textSecondary)
-    private var colorButtons: [UIButton] = []
+    private let sizeSlider = ReaderThinSlider()
+    private let sizeValueLabel = UILabel()
+    private let marginSlider = ReaderThinSlider()
+    private let lineSpacingSlider = ReaderThinSlider()
+    private let marginLabel = UILabel()
+    private let lineSpacingLabel = UILabel()
+    private let fontChip = ReaderChipButton(title: "仓耳今楷 04")
+    private let indentChip = ReaderChipButton(title: "首行顶格")
+    private let turnChip = ReaderChipButton(title: "仿真翻页")
 
-    // 背景
-    private let bgTitle = UILabel.make(text: "背景", font: Fonts.regular(13), color: Theme.textSecondary)
-    private var bgButtons: [UIButton] = []
-
-    // 字号
-    private let fontTitle = UILabel.make(text: "字号", font: Fonts.regular(13), color: Theme.textSecondary)
-    private let sizeMinus = UIButton(type: .system)
-    private let sizePlus = UIButton(type: .system)
-    private let sizeValue = UILabel.make(font: Fonts.medium(14), color: Theme.textPrimary, alignment: .center)
-
-    // 字体
-    private let faceTitle = UILabel.make(text: "字体", font: Fonts.regular(13), color: Theme.textSecondary)
-    private let faceScroll = UIScrollView()
-    private let faceStack = UIStackView()
-    private var faceButtons: [UIButton] = []
-
-    // 底部工具行
-    private let bottomBar = UIView()
-    private var toolButtons: [ReaderToolButton] = []
-
-    /// 背景选项：直接映射到 Theme.readerThemes 的索引，点击后真正切换阅读背景
-    /// （第一项对应当前"颜色"选中的主题，其余依次为黄/绿/黑）
-    /// 生成背景纹理（0 纯白 / 1 细纹 / 2 纸纹 / 3 暖沙 / 4 天青）
-    static func backgroundTexture(style: Int) -> UIImage {
-        let size = CGSize(width: 120, height: 60)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { ctx in
-            let cg = ctx.cgContext
-            switch style {
-            case 0:
-                UIColor.white.setFill()
-                cg.fill(CGRect(origin: .zero, size: size))
-            case 1:
-                UIColor(hex: 0xFBFBF9).setFill()
-                cg.fill(CGRect(origin: .zero, size: size))
-                UIColor(hex: 0xEDEDE9).setStroke()
-                cg.setLineWidth(0.5)
-                var x: CGFloat = 0
-                while x < size.width {
-                    cg.move(to: CGPoint(x: x, y: 0))
-                    cg.addLine(to: CGPoint(x: x, y: size.height))
-                    x += 4
-                }
-                cg.strokePath()
-            case 2:
-                UIColor(hex: 0xF7F3E8).setFill()
-                cg.fill(CGRect(origin: .zero, size: size))
-                UIColor(hex: 0xE8E0CC).setStroke()
-                cg.setLineWidth(0.6)
-                for i in 0..<14 {
-                    let y = CGFloat(i) * 4.5
-                    cg.move(to: CGPoint(x: 0, y: y))
-                    cg.addLine(to: CGPoint(x: size.width, y: y + 1.5))
-                }
-                cg.strokePath()
-            case 3:
-                let top = UIColor(hex: 0xF6EADC).cgColor
-                let bottom = UIColor(hex: 0xEFDCC6).cgColor
-                if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                      colors: [top, bottom] as CFArray, locations: [0, 1]) {
-                    cg.drawLinearGradient(g, start: .zero,
-                                          end: CGPoint(x: size.width, y: size.height), options: [])
-                }
-            default:
-                let top = UIColor(hex: 0xDCE8F2).cgColor
-                let bottom = UIColor(hex: 0xC9DCEA).cgColor
-                if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                      colors: [top, bottom] as CFArray, locations: [0, 1]) {
-                    cg.drawLinearGradient(g, start: .zero,
-                                          end: CGPoint(x: 0, y: size.height), options: [])
-                }
-            }
-        }
-    }
-
-    private static let backgroundOptions: [(String, Int)] = [
-        ("白色", 0),
-        ("黄色", 1),
-        ("绿色", 2),
-        ("暖沙", 1),
-        ("天青", 0)
-    ]
-    init(settings: ReaderSettings) {
+    func configure(settings: ReaderSettings) {
         self.settings = settings
-        super.init(frame: .zero)
-        layer.cornerRadius = 16
-        layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        clipsToBounds = true
-        backgroundColor = Theme.card
-        buildSubviews()
-        refreshSelection()
+        if sizeSlider.superview == nil { buildUI() }
+        updateValues()
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    private func buildSubviews() {
-        // 顶部亮度条
-        brightnessSlider.minimumValue = 0
-        brightnessSlider.maximumValue = 1
-        brightnessSlider.value = 0.62
-        brightnessSlider.minimumTrackTintColor = UIColor(hex: 0xDDDDDD)
-        brightnessSlider.maximumTrackTintColor = UIColor(hex: 0xDDDDDD)
-        brightnessSlider.thumbTintColor = .white
-        brightnessIcon.tintColor = Theme.textSecondary
-        brightnessIcon.contentMode = .scaleAspectFit
-
-        // 颜色按钮（白、黄、绿、黑）
-        for (index, themeOption) in Theme.readerThemes.enumerated() {
-            let button = UIButton(type: .system)
-            button.tag = index
-            button.backgroundColor = themeOption.background
-            button.layer.cornerRadius = 10
-            button.layer.borderWidth = 1
-            button.layer.borderColor = UIColor.clear.cgColor
-            if themeOption.isDark {
-                button.setTitle("☾", for: .normal)
-                button.setTitleColor(UIColor(hex: 0xFFFFFF), for: .normal)
-                button.titleLabel?.font = UIFont.systemFont(ofSize: 22)
-            }
-            button.addTarget(self, action: #selector(handleColorTap(_:)), for: .touchUpInside)
-            colorButtons.append(button)
-        }
-
-        // 背景按钮（微信读书风格纹理卡片）
-        for (index, option) in Self.backgroundOptions.enumerated() {
-            let button = UIButton(type: .system)
-            button.tag = option.1
-            button.backgroundColor = .clear
-            button.layer.cornerRadius = 20
-            button.layer.borderWidth = 1
-            button.layer.borderColor = UIColor(hex: 0xE6E6E8).cgColor
-            button.clipsToBounds = true
-            // 纹理层
-            let layerView = UIImageView(image: Self.backgroundTexture(style: index))
-            layerView.contentMode = .scaleAspectFill
-            layerView.isUserInteractionEnabled = false
-            layerView.tag = 900
-            button.addSubview(layerView)
-            button.addTarget(self, action: #selector(handleBackgroundTap(_:)), for: .touchUpInside)
-            bgButtons.append(button)
-        }
-
+    private func buildUI() {
         // 字号
-        sizeMinus.setTitle("A-", for: .normal)
-        sizeMinus.titleLabel?.font = Fonts.medium(15)
-        sizeMinus.tintColor = Theme.textPrimary
-        sizeMinus.addTarget(self, action: #selector(handleSizeMinus), for: .touchUpInside)
-        sizePlus.setTitle("A+", for: .normal)
-        sizePlus.titleLabel?.font = Fonts.medium(17)
-        sizePlus.tintColor = Theme.textPrimary
-        sizePlus.addTarget(self, action: #selector(handleSizePlus), for: .touchUpInside)
+        sizeValueLabel.font = Fonts.medium(15)
+        sizeValueLabel.textColor = UIColor(hex: 0x1A1A1A)
+        sizeValueLabel.textAlignment = .center
+        contentContainer.addSubview(sizeValueLabel)
 
-        // 字体横向滚动
-        faceStack.axis = .horizontal
-        faceStack.spacing = 10
-        for (index, family) in ReaderFontFamily.allCases.enumerated() {
-            let button = UIButton(type: .system)
-            button.setTitle(family.displayName, for: .normal)
-            button.titleLabel?.font = family.displayFont(size: 15)
-            button.tag = index
-            button.layer.cornerRadius = 8
-            button.layer.borderWidth = 1
-            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-            button.addTarget(self, action: #selector(handleFaceTap(_:)), for: .touchUpInside)
-            button.heightAnchor.constraint(equalToConstant: 34).isActive = true
-            faceStack.addArrangedSubview(button)
-            faceButtons.append(button)
+        sizeSlider.onValueChanged = { [weak self] v in
+            guard let self = self else { return }
+            // 12...32
+            self.settings.fontSize = CGFloat(12 + v * 20)
+            self.sizeValueLabel.text = "\(Int(self.settings.fontSize))"
+            self.onSettingsChanged?(self.settings)
         }
-        faceScroll.showsHorizontalScrollIndicator = false
-        faceScroll.addSubview(faceStack)
+        contentContainer.addSubview(sizeSlider)
 
-        // 底部工具行：与阅读器底部栏保持完全一致的样式（ReaderToolButton）
-        bottomBar.backgroundColor = Theme.card
-        let tools: [(String, String, Selector)] = [
-            ("list.bullet", "目录", #selector(handleToolCatalog)),
-            ("circle.lefthalf.fill", "翻页", #selector(handleToolTurn)),
-            ("headphones", "听书", #selector(handleToolTTS)),
-            ("play.circle", "自动", #selector(handleToolAuto)),
-            ("textformat.size", "字体", #selector(handleToolFont))
-        ]
-        for tool in tools {
-            let button = ReaderToolButton(icon: tool.0, title: tool.1)
-            button.tintColor = Theme.textSecondary
-            button.addTarget(self, action: tool.2, for: .touchUpInside)
-            bottomBar.addSubview(button)
-            toolButtons.append(button)
+        // 边距/行距标签
+        for (label, text) in [(marginLabel, "边距"), (lineSpacingLabel, "行距")] {
+            label.text = text
+            label.font = Fonts.regular(13)
+            label.textColor = UIColor(hex: 0x8A8A8E)
+            label.textAlignment = .center
+            contentContainer.addSubview(label)
         }
 
-        addSubviews(brightnessIcon, brightnessSlider, colorTitle, bgTitle,
-                    sizeMinus, sizeValue, sizePlus, faceTitle, faceScroll, bottomBar)
-        colorButtons.forEach { addSubview($0) }
-        bgButtons.forEach { addSubview($0) }
-        addSubview(fontTitle)
+        marginSlider.onValueChanged = { [weak self] v in
+            guard let self = self else { return }
+            self.settings.paragraphSpacing = CGFloat(v * 24)
+            self.onSettingsChanged?(self.settings)
+        }
+        contentContainer.addSubview(marginSlider)
+
+        lineSpacingSlider.onValueChanged = { [weak self] v in
+            guard let self = self else { return }
+            self.settings.lineSpacing = CGFloat(v * 20)
+            self.onSettingsChanged?(self.settings)
+        }
+        contentContainer.addSubview(lineSpacingSlider)
+
+        // 三个胶囊
+        fontChip.addTarget(self, action: #selector(handleFontChip), for: .touchUpInside)
+        indentChip.addTarget(self, action: #selector(handleIndentChip), for: .touchUpInside)
+        turnChip.addTarget(self, action: #selector(handleTurnChip), for: .touchUpInside)
+        contentContainer.addSubviews(fontChip, indentChip, turnChip)
     }
 
-    // MARK: - 状态刷新
-
-    func update(settings: ReaderSettings, theme: ReaderTheme) {
-        self.settings = settings
-        sizeValue.text = "\(Int(settings.fontSize))"
-        refreshSelection()
+    private func updateValues() {
+        sizeValueLabel.text = "\(Int(settings.fontSize))"
+        sizeSlider.setValue(Double((settings.fontSize - 12) / 20))
+        marginSlider.setValue(Double(settings.paragraphSpacing / 24))
+        lineSpacingSlider.setValue(Double(settings.lineSpacing / 20))
+        fontChip.setTitle(settings.fontFamily.displayName, for: .normal)
+        turnChip.setTitle(settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移", for: .normal)
     }
 
-    private func refreshSelection() {
-        for (index, button) in colorButtons.enumerated() {
-            let selected = index == settings.themeIndex
-            let themeOption = Theme.readerThemes[index]
-            button.layer.borderColor = (selected ? Theme.green : UIColor(hex: 0xE6E6E8)).cgColor
-            button.layer.borderWidth = selected ? 2 : 1
-            button.backgroundColor = themeOption.background
-        }
-        for button in bgButtons {
-            let selected = button.tag == settings.themeIndex
-            button.layer.borderColor = (selected ? Theme.green : UIColor(hex: 0xE6E6E8)).cgColor
-            button.layer.borderWidth = selected ? 2 : 1
-        }
-        for (index, button) in faceButtons.enumerated() {
-            guard index < ReaderFontFamily.allCases.count else { continue }
-            let family = ReaderFontFamily.allCases[index]
-            let selected = family == settings.fontFamily
-            button.backgroundColor = selected ? Theme.lightGreen : UIColor(hex: 0xF5F5F5)
-            button.layer.borderColor = (selected ? Theme.green : UIColor.clear).cgColor
-            button.setTitleColor(selected ? Theme.green : Theme.textPrimary, for: .normal)
-        }
-        sizeValue.text = "\(Int(settings.fontSize))"
+    override func layoutContent() {
+        let w = contentContainer.bounds.width
+        let pad: CGFloat = 20
+
+        // 第一行：A —— slider —— A + 数值
+        sizeValueLabel.frame = CGRect(x: w / 2 - 30, y: 6, width: 60, height: 22)
+        sizeSlider.frame = CGRect(x: pad + 24, y: 32, width: w - (pad + 24) * 2 - 40, height: 30)
+
+        // 第二行：边距/行距
+        let row2Y: CGFloat = 84
+        let colW = (w - pad * 2 - 12) / 2
+        marginSlider.frame = CGRect(x: pad, y: row2Y, width: colW, height: 30)
+        lineSpacingSlider.frame = CGRect(x: pad + colW + 12, y: row2Y, width: colW, height: 30)
+        marginLabel.frame = CGRect(x: pad, y: row2Y + 32, width: colW, height: 18)
+        lineSpacingLabel.frame = CGRect(x: pad + colW + 12, y: row2Y + 32, width: colW, height: 18)
+
+        // 第三行：三个胶囊
+        let chipY: CGFloat = row2Y + 66
+        let chipH: CGFloat = 36
+        let chipW = (w - pad * 2 - 16) / 3
+        fontChip.frame = CGRect(x: pad, y: chipY, width: chipW, height: chipH)
+        indentChip.frame = CGRect(x: pad + chipW + 8, y: chipY, width: chipW, height: chipH)
+        turnChip.frame = CGRect(x: pad + (chipW + 8) * 2, y: chipY, width: chipW, height: chipH)
     }
 
-    // MARK: - 布局
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let width = bounds.width
-        let safeBottom = safeAreaInsets.bottom
-        let toolBarHeight: CGFloat = 46 + safeBottom
-
-        // 顶部亮度条
-        brightnessIcon.frame = CGRect(x: 20, y: 18, width: 16, height: 16)
-        brightnessSlider.frame = CGRect(x: 44, y: 10, width: width - 64, height: 32)
-
-        // 颜色
-        colorTitle.frame = CGRect(x: 20, y: 54, width: 60, height: 18)
-        let colorTop: CGFloat = 78
-        let colorHeight: CGFloat = 44
-        let gap: CGFloat = 12
-        let colorWidth = (width - 40 - gap * 3) / 4
-        for (index, button) in colorButtons.enumerated() {
-            button.frame = CGRect(x: 20 + CGFloat(index) * (colorWidth + gap),
-                                  y: colorTop,
-                                  width: colorWidth,
-                                  height: colorHeight)
+    @objc private func handleFontChip() {
+        let families = ReaderFontFamily.allCases
+        let sheet = UIAlertController(title: "选择字体", message: nil, preferredStyle: .actionSheet)
+        for family in families {
+            sheet.addAction(UIAlertAction(title: family.displayName, style: .default) { [weak self] _ in
+                guard let self = self else { return }
+                self.settings.fontFamily = family
+                self.fontChip.setTitle(family.displayName, for: .normal)
+                self.onSettingsChanged?(self.settings)
+            })
         }
-
-        // 背景（微信读书风格：圆角矩形纹理卡片）
-        bgTitle.frame = CGRect(x: 20, y: colorTop + colorHeight + 14, width: 60, height: 18)
-        let bgTop = bgTitle.frame.maxY + 8
-        let bgCount = max(1, bgButtons.count)
-        let totalW = bounds.width - 40
-        let bgGap: CGFloat = 10
-        let cardW = (totalW - bgGap * CGFloat(bgCount - 1)) / CGFloat(bgCount)
-        let cardH: CGFloat = 38
-        for (index, button) in bgButtons.enumerated() {
-            button.frame = CGRect(x: 20 + CGFloat(index) * (cardW + bgGap),
-                                  y: bgTop, width: cardW, height: cardH)
-            button.layer.cornerRadius = 10
-            button.viewWithTag(900)?.frame = button.bounds
-        }
-
-        // 字号
-        let sizeTop = bgTop + cardH + 10
-        fontTitle.frame = CGRect(x: 20, y: sizeTop + 6, width: 41, height: 18)
-        sizeMinus.frame = CGRect(x: 70, y: sizeTop, width: 44, height: 32)
-        sizeValue.frame = CGRect(x: 118, y: sizeTop + 6, width: 44, height: 20)
-        sizePlus.frame = CGRect(x: 166, y: sizeTop, width: 44, height: 32)
-
-        // 字体（紧接字号，确保不与底部工具栏重叠）
-        let faceTop = sizeTop + 38
-        faceTitle.frame = CGRect(x: 20, y: faceTop + 8, width: 41, height: 18)
-        faceScroll.frame = CGRect(x: 70, y: faceTop, width: width - 90, height: 34)
-        faceStack.frame = CGRect(x: 0, y: 0, width: faceStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width, height: 34)
-        faceScroll.contentSize = faceStack.bounds.size
-
-        // 底部工具行
-        bottomBar.frame = CGRect(x: 0, y: bounds.height - toolBarHeight, width: width, height: toolBarHeight)
-        let toolWidth = width / CGFloat(max(toolButtons.count, 1))
-        for (index, button) in toolButtons.enumerated() {
-            button.frame = CGRect(x: CGFloat(index) * toolWidth, y: 4, width: toolWidth, height: 42)
-        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        showSheet(sheet, from: fontChip)
     }
 
-    // MARK: - 动作
+    @objc private func handleIndentChip() {
+        let sheet = UIAlertController(title: "首行", message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "首行顶格", style: .default) { [weak self] _ in
+            self?.indentChip.setTitle("首行顶格", for: .normal)
+        })
+        sheet.addAction(UIAlertAction(title: "首行缩进两字", style: .default) { [weak self] _ in
+            self?.indentChip.setTitle("首行缩进", for: .normal)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        showSheet(sheet, from: indentChip)
+    }
 
-    private func notifyChange() {
-        refreshSelection()
+    @objc private func handleTurnChip() {
+        settings.pageTurnMode = (settings.pageTurnMode == .curl) ? .slide : .curl
+        turnChip.setTitle(settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移", for: .normal)
         onSettingsChanged?(settings)
     }
 
-    @objc private func handleColorTap(_ sender: UIButton) {
-        settings.themeIndex = sender.tag
-        notifyChange()
+    private func showSheet(_ sheet: UIAlertController, from view: UIView) {
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = view.bounds
+        }
+        window?.rootViewController?.present(sheet, animated: true)
     }
-
-    @objc private func handleBackgroundTap(_ sender: UIButton) {
-        // 直接切换主题（tag 即主题索引）
-        settings.themeIndex = sender.tag
-        notifyChange()
-    }
-
-    @objc private func handleSizeMinus() {
-        settings.fontSize = max(14, settings.fontSize - 1)
-        notifyChange()
-    }
-
-    @objc private func handleSizePlus() {
-        settings.fontSize = min(30, settings.fontSize + 1)
-        notifyChange()
-    }
-
-    @objc private func handleFaceTap(_ sender: UIButton) {
-        let families = ReaderFontFamily.allCases
-        guard sender.tag >= 0, sender.tag < families.count else { return }
-        settings.fontFamily = families[sender.tag]
-        notifyChange()
-    }
-
-    @objc private func handleToolCatalog() { onToolTap?(0) }
-    @objc private func handleToolProgress() { onToolTap?(1) }
-    @objc private func handleToolTurn() { onToolTap?(1) }
-    @objc private func handleToolAuto() { onToolTap?(3) }
-    @objc private func handleToolFont() { onToolTap?(4) }
-    @objc private func handleToolNotes() { onToolTap?(4) }
-    @objc private func handleToolTTS() { onToolTap?(2) }
-    @objc private func handleToolMore() { onToolTap?(4) }
 }
 
-extension UIButton {
-    /// 图标在上、文字在下
-    func centerVertically(padding: CGFloat) {
-        guard let imageView = imageView, let titleLabel = titleLabel else { return }
-        let imageSize = imageView.frame.size
-        let titleSize = titleLabel.bounds.size
-        let totalHeight = imageSize.height + titleSize.height + padding
-        imageEdgeInsets = UIEdgeInsets(top: -(totalHeight - imageSize.height),
-                                       left: 0,
-                                       bottom: 0,
-                                       right: -titleSize.width)
-        titleEdgeInsets = UIEdgeInsets(top: 0,
-                                       left: -imageSize.width,
-                                       bottom: -(totalHeight - titleSize.height),
-                                       right: 0)
+// MARK: - 笔记面板
+
+/// 微信读书风格笔记面板
+/// 「笔记」「热门划线」分段 + 阅读卡片 + 空状态提示
+final class ReaderNotesPanel: ReaderBottomPanel {
+
+    var onOpenAllNotes: (() -> Void)?
+
+    override class var preferredHeight: CGFloat { 420 }
+
+    private let segmented = ReaderSegmentedControl(titles: ["笔记", "热门划线"])
+    private let card = UIView()
+    private let bookTitleLabel = UILabel()
+    private let progressLabel = UILabel()
+    private let timeLabel = UILabel()
+    private let emptyCard = UIView()
+    private let emptyLabel = UILabel()
+    private let allNotesButton = UIButton(type: .system)
+
+    func configure(bookTitle: String, progress: Double, minutes: Int) {
+        if card.superview == nil { buildUI() }
+        bookTitleLabel.text = bookTitle
+        progressLabel.text = "已读到 \(Int(progress * 100))%"
+        timeLabel.text = "时长 \(minutes)分 · 阅读明细"
     }
+
+    private func buildUI() {
+        segmented.onSelect = { _ in }
+        contentContainer.addSubview(segmented)
+
+        // 卡片1：阅读概览
+        card.backgroundColor = .white
+        card.layer.cornerRadius = 12
+        contentContainer.addSubview(card)
+
+        bookTitleLabel.font = Fonts.medium(17)
+        bookTitleLabel.textColor = UIColor(hex: 0x1A1A1A)
+        card.addSubview(bookTitleLabel)
+
+        for (label, color) in [(progressLabel, UIColor(hex: 0x3A3A3C)), (timeLabel, UIColor(hex: 0x8A8A8E))] {
+            label.font = Fonts.regular(13)
+            label.textColor = color
+            card.addSubview(label)
+        }
+
+        // 卡片2：空状态
+        emptyCard.backgroundColor = .white
+        emptyCard.layer.cornerRadius = 12
+        contentContainer.addSubview(emptyCard)
+
+        emptyLabel.numberOfLines = 0
+        emptyLabel.textAlignment = .center
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 4
+        para.alignment = .center
+        emptyLabel.attributedText = NSAttributedString(
+            string: "你可以在这里记录本书的\n想法、划线、书签",
+            attributes: [
+                .font: Fonts.regular(14),
+                .foregroundColor: UIColor(hex: 0x8A8A8E),
+                .paragraphStyle: para
+            ])
+        emptyCard.addSubview(emptyLabel)
+
+        allNotesButton.setTitle("查看我的全部笔记", for: .normal)
+        allNotesButton.setTitleColor(UIColor(hex: 0x2B7FE8), for: .normal)
+        allNotesButton.titleLabel?.font = Fonts.regular(13)
+        allNotesButton.addTarget(self, action: #selector(handleAllNotes), for: .touchUpInside)
+        emptyCard.addSubview(allNotesButton)
+    }
+
+    override func layoutContent() {
+        let w = contentContainer.bounds.width
+        let pad: CGFloat = 16
+        segmented.frame = CGRect(x: pad, y: 6, width: w - pad * 2, height: 34)
+
+        let cardY: CGFloat = 52
+        let cardH: CGFloat = 110
+        card.frame = CGRect(x: pad, y: cardY, width: w - pad * 2, height: cardH)
+        bookTitleLabel.frame = CGRect(x: 16, y: 14, width: card.bounds.width - 32, height: 22)
+        progressLabel.frame = CGRect(x: 16, y: 42, width: card.bounds.width - 32, height: 18)
+        timeLabel.frame = CGRect(x: 16, y: 64, width: card.bounds.width - 32, height: 18)
+
+        let emptyY = cardY + cardH + 14
+        let emptyH: CGFloat = 140
+        emptyCard.frame = CGRect(x: pad, y: emptyY, width: w - pad * 2, height: emptyH)
+        emptyLabel.frame = CGRect(x: 20, y: 34, width: emptyCard.bounds.width - 40, height: 48)
+        allNotesButton.frame = CGRect(x: 20, y: 86, width: emptyCard.bounds.width - 40, height: 30)
+    }
+
+    @objc private func handleAllNotes() { onOpenAllNotes?() }
 }

@@ -22,6 +22,9 @@ final class ReaderViewController: UIViewController {
 
     private var dimView: UIControl?
     private var catalogPanel: ReaderCatalogPanel?
+    private var notesPanel: ReaderNotesPanel?
+    /// 本次阅读开始时间（用于统计时长）
+    private var sessionStart: Date = Date()
     private var fontPanel: ReaderFontPanel?
     private var progressPanel: ReaderProgressPanel?
     private var selectionMenu: ReaderSelectionMenu?
@@ -74,6 +77,7 @@ final class ReaderViewController: UIViewController {
         setupTTS()
         setupFloatingTTS()
         loadChapters()
+        sessionStart = Date()
         startReadingTimer()
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(handleAppWillResignActive),
@@ -655,14 +659,15 @@ final class ReaderViewController: UIViewController {
     }
 
     private func dismissOverlays() {
-        let panels: [UIView?] = [dimView, catalogPanel, fontPanel, progressPanel, selectionMenu, selectionDismissControl]
+        let panels: [UIView?] = [dimView, catalogPanel, fontPanel, progressPanel, notesPanel, selectionMenu, selectionDismissControl]
         let existing = panels.compactMap { $0 }
         guard !existing.isEmpty else { return }
         UIView.animate(withDuration: 0.2, animations: {
             self.dimView?.alpha = 0
-            self.catalogPanel?.frame.origin.x = -self.view.bounds.width
+            self.catalogPanel?.frame.origin.y = self.view.bounds.height
             self.fontPanel?.frame.origin.y = self.view.bounds.height
             self.progressPanel?.frame.origin.y = self.view.bounds.height
+            self.notesPanel?.frame.origin.y = self.view.bounds.height
         }, completion: { _ in
             existing.forEach { $0.removeFromSuperview() }
         })
@@ -670,31 +675,61 @@ final class ReaderViewController: UIViewController {
         catalogPanel = nil
         fontPanel = nil
         progressPanel = nil
+        notesPanel = nil
         selectionMenu = nil
         selectionDismissControl = nil
     }
 
-    @objc private func handleCatalogTap() {
-        presentCatalogPanel(tabIndex: 0)
-    }
+    // MARK: - 面板统一入口
 
-    @objc private func handleNotesTap() {
-        presentCatalogPanel(tabIndex: 2)
-    }
-
-    private func presentCatalogPanel(tabIndex: Int) {
+    /// 弹出底部面板
+    private func presentBottomPanel(_ panel: ReaderBottomPanel, activeToolIndex: Int) {
         setBarsVisible(false)
         dismissOverlays()
-        let width = min(view.bounds.width * 0.86, 380)
+        panel.activeToolIndex = activeToolIndex
+        let h = min(panelHeight(for: type(of: panel)), view.bounds.height * 0.78)
+        panel.frame = CGRect(x: 0, y: view.bounds.height, width: view.bounds.width, height: h)
+        panel.onClose = { [weak self] in self?.dismissOverlays() }
+        // 底部工具栏统一跳转
+        panel.onToolTap = { [weak self] index in
+            guard let self = self else { return }
+            self.dismissOverlays()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                self.openTool(index)
+            }
+        }
+        dimBackground()
+        view.addSubview(panel)
+        UIView.animate(withDuration: 0.26, delay: 0, options: .curveEaseOut) {
+            panel.frame.origin.y = self.view.bounds.height - h
+        }
+    }
+
+    private func panelHeight(for type: ReaderBottomPanel.Type) -> CGFloat {
+        return type.preferredHeight + view.safeAreaInsets.bottom
+    }
+
+    /// 底部工具跳转：0=目录 1=翻页 2=听书 3=自动 4=字体
+    private func openTool(_ index: Int) {
+        switch index {
+        case 0: handleCatalogTap()
+        case 1: handleTurnModeTap()
+        case 2: handleTTSOptionsTap()
+        case 3: handleAutoReadTap()
+        default: handleFontTap()
+        }
+    }
+
+    // MARK: - 目录
+
+    @objc private func handleCatalogTap() {
         let panel = ReaderCatalogPanel()
-        panel.frame = CGRect(x: -width, y: 0, width: width, height: view.bounds.height)
         panel.configure(theme: currentTheme,
                         chapterTitles: chapters.map { $0.title },
                         currentChapter: currentLocation.chapterIndex,
                         bookmarks: LibraryStore.shared.bookmarks(for: book.id),
-                        highlights: LibraryStore.shared.highlights(for: book.id))
-        panel.selectTab(tabIndex)
-        panel.onClose = { [weak self] in self?.dismissOverlays() }
+                        highlights: LibraryStore.shared.highlights(for: book.id),
+                        bookTitle: book.title)
         panel.onSelectChapter = { [weak self] index in
             guard let self = self else { return }
             let keepTTS = self.tts.isSpeaking || self.tts.isPaused
@@ -713,12 +748,8 @@ final class ReaderViewController: UIViewController {
             self.dismissOverlays()
             self.jump(toChapter: highlight.chapterIndex, charOffset: highlight.start, continueTTS: keepTTS)
         }
-        dimBackground()
-        view.addSubview(panel)
+        presentBottomPanel(panel, activeToolIndex: 0)
         catalogPanel = panel
-        UIView.animate(withDuration: 0.24) {
-            panel.frame.origin.x = 0
-        }
     }
 
     private func jump(toChapter chapterIndex: Int, charOffset: Int, continueTTS: Bool) {
@@ -727,29 +758,55 @@ final class ReaderViewController: UIViewController {
         jumpToChapter(chapterIndex, pageIndex: pageIndex, continueTTS: continueTTS)
     }
 
+    // MARK: - 进度
+
     @objc private func handleProgressTap() {
-        setBarsVisible(false)
-        dismissOverlays()
         let panel = ReaderProgressPanel()
-        let panelHeight: CGFloat = 220 + view.safeAreaInsets.bottom
-        panel.frame = CGRect(x: 0, y: view.bounds.height, width: view.bounds.width, height: panelHeight)
-        let info = "第 \(currentLocation.chapterIndex + 1)/\(chapters.count) 章"
-        panel.configure(theme: currentTheme, progress: bookProgress(at: currentLocation), info: info)
-        panel.onClose = { [weak self] in self?.dismissOverlays() }
-        panel.onJump = { [weak self] value in
-            guard let self = self, !self.chapters.isEmpty else { return }
-            let chapter = min(max(Int(Double(self.chapters.count) * value), 0), self.chapters.count - 1)
-            let keepTTS = self.tts.isSpeaking || self.tts.isPaused
-            self.dismissOverlays()
-            self.jumpToChapter(chapter, pageIndex: 0, continueTTS: keepTTS)
+        let progress = bookProgress(at: currentLocation)
+        let minutes = max(1, Int(Date().timeIntervalSince(sessionStart) / 60))
+        panel.configure(progress: progress,
+                        readingMinutes: minutes,
+                        noteCount: LibraryStore.shared.highlights(for: book.id).count,
+                        isAutoReading: autoReadTimer != nil)
+        panel.onJump = { [weak self] delta in
+            self?.seekByFraction(delta)
         }
-        dimBackground()
-        view.addSubview(panel)
+        panel.onToggleAutoRead = { [weak self] in
+            self?.handleAutoReadTap()
+        }
+        panel.onOpenDetail = { [weak self] in
+            self?.showToast("阅读明细")
+        }
+        presentBottomPanel(panel, activeToolIndex: 1)
         progressPanel = panel
-        UIView.animate(withDuration: 0.24) {
-            panel.frame.origin.y = self.view.bounds.height - panelHeight
-        }
     }
+
+    /// 按比例跳转（进度条左右箭头）
+    private func seekByFraction(_ delta: Double) {
+        guard !chapters.isEmpty else { return }
+        let total = Double(chapters.count)
+        let current = Double(currentLocation.chapterIndex)
+        let target = min(max(current + delta * total, 0), total - 1)
+        let idx = Int(target)
+        let keepTTS = tts.isSpeaking || tts.isPaused
+        jumpToChapter(idx, pageIndex: 0, continueTTS: keepTTS)
+    }
+
+    // MARK: - 笔记
+
+    @objc private func handleNotesTap() {
+        let panel = ReaderNotesPanel()
+        let progress = bookProgress(at: currentLocation)
+        let minutes = max(1, Int(Date().timeIntervalSince(sessionStart) / 60))
+        panel.configure(bookTitle: book.title, progress: progress, minutes: minutes)
+        panel.onOpenAllNotes = { [weak self] in
+            self?.dismissOverlays()
+            self?.showToast("查看全部笔记")
+        }
+        presentBottomPanel(panel, activeToolIndex: 2)
+        notesPanel = panel
+    }
+
 
     @objc private func handleMoreTap() {
     // MARK: - 自动阅读
@@ -827,49 +884,28 @@ final class ReaderViewController: UIViewController {
     }
 
     @objc private func handleFontTap() {
+        let panel = ReaderFontPanel()
+        panel.configure(settings: settings)
+        panel.onSettingsChanged = { [weak self] newSettings in
+            self?.apply(settings: newSettings)
+        }
+        presentBottomPanel(panel, activeToolIndex: 4)
+        fontPanel = panel
+    }
+
+    @objc private func handleMoreTap() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "书籍详情", style: .default) { [weak self] _ in
             self?.handleBack()
         })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let pop = sheet.popoverPresentationController {
-            pop.sourceView = self.view
-            pop.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 0, height: 0)
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
         }
         present(sheet, animated: true)
     }
 
-        setBarsVisible(false)
-        dismissOverlays()
-        // 微信读书风格面板：亮度条 + 颜色 + 背景 + 字号 + 字体 + 底部工具行
-        let panelHeight: CGFloat = 360 + view.safeAreaInsets.bottom
-        let panel = ReaderFontPanel(settings: settings)
-        panel.frame = CGRect(x: 0, y: view.bounds.height, width: view.bounds.width, height: panelHeight)
-        panel.onClose = { [weak self] in self?.dismissOverlays() }
-        panel.onSettingsChanged = { [weak self] newSettings in
-            self?.apply(settings: newSettings)
-        // 底部工具行：目录 / 翻页 / 字体 / 听书 / 更多
-        // 底部工具行：目录/进度/翻页/听书/笔记/字体
-        // 底部工具行：目录/翻页/听书/自动/字体
-        panel.onToolTap = { [weak self] index in
-            guard let self = self else { return }
-            self.dismissOverlays()
-            switch index {
-            case 0: self.handleCatalogTap()
-            case 1: self.handleTurnModeTap()
-            case 2: self.handleTTSOptionsTap()
-            case 3: self.handleAutoReadTap()
-            default: DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.handleFontTap() }
-            }
-        }
-        }
-        dimBackground()
-        view.addSubview(panel)
-        fontPanel = panel
-        UIView.animate(withDuration: 0.24) {
-            panel.frame.origin.y = self.view.bounds.height - panelHeight
-        }
-    }
 
     private func apply(settings newSettings: ReaderSettings) {
         let preservedOffset = currentCharOffset()
@@ -1295,6 +1331,7 @@ extension ReaderViewController: UIPageViewControllerDataSource, UIPageViewContro
         return .min
     }
 }
+}
 
 /// 底部工具栏按钮
 final class ReaderToolButton: UIControl {
@@ -1318,9 +1355,22 @@ final class ReaderToolButton: UIControl {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// 是否为当前激活的工具（高亮显示）
+    var isActive: Bool = false {
+        didSet { updateTint() }
+    }
+
+    private var normalTint: UIColor = Theme.textSecondary
+
+    private func updateTint() {
+        let color = isActive ? UIColor(hex: 0x1AAD19) : normalTint
+        iconView.tintColor = color
+        label.textColor = color
+    }
+
     func apply(theme: ReaderTheme) {
-        iconView.tintColor = theme.secondaryText
-        label.textColor = theme.secondaryText
+        normalTint = theme.secondaryText
+        updateTint()
     }
 
     override func layoutSubviews() {
