@@ -672,7 +672,7 @@ final class ReaderFontPanel: UIView {
     @objc private func handleToolMore() { onClose?() }
 }
 
-private extension UIButton {
+extension UIButton {
     /// 图标在上、文字在下
     func centerVertically(padding: CGFloat) {
         guard let imageView = imageView, let titleLabel = titleLabel else { return }
