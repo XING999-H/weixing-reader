@@ -436,7 +436,7 @@ final class ReaderPageView: UIView {
                 //   行框顶部 = baseline - ascent
                 //   行框底部 = baseline + descent
                 let rect = CGRect(x: layout.metrics.insets.left + startX,
-                                  y: flippedHeight - (baseline + descent + leading / 2),
+                                  y: bounds.height - (baseline + descent + leading / 2),
                                   width: endX - startX,
                                   height: ascent + descent + leading)
                 context.setFillColor(color.cgColor)
