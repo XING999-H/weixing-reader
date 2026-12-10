@@ -253,7 +253,7 @@ final class TTSSettingsPanel: UIViewController {
         let bigSide: CGFloat = 34
         let centerX = w / 2
         playButtonBackground?.frame = CGRect(x: centerX - bigSide, y: controlY - 6, width: bigSide * 2, height: bigSide * 2)
-        playButton?.frame = CGRect(x: centerX - 24, y: controlY + 4, width: 48, height: 48)
+        playButton.frame = CGRect(x: centerX - 24, y: controlY + 4, width: 48, height: 48)
         let gap = max(58, w / 6.2)
         prevButton.frame = CGRect(x: centerX - gap - 30, y: controlY + 12, width: 60, height: 44)
         nextButton.frame = CGRect(x: centerX + gap - 30, y: controlY + 12, width: 60, height: 44)

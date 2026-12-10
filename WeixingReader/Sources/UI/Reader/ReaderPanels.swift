@@ -597,11 +597,11 @@ final class ReaderFontPanel: UIView {
         let bgTop = bgTitle.frame.maxY + 8
         let bgCount = max(1, bgButtons.count)
         let totalW = bounds.width - 40
-        let gap: CGFloat = 10
-        let cardW = (totalW - gap * CGFloat(bgCount - 1)) / CGFloat(bgCount)
+        let bgGap: CGFloat = 10
+        let cardW = (totalW - bgGap * CGFloat(bgCount - 1)) / CGFloat(bgCount)
         let cardH: CGFloat = 38
         for (index, button) in bgButtons.enumerated() {
-            button.frame = CGRect(x: 20 + CGFloat(index) * (cardW + gap),
+            button.frame = CGRect(x: 20 + CGFloat(index) * (cardW + bgGap),
                                   y: bgTop, width: cardW, height: cardH)
             button.layer.cornerRadius = 10
             button.viewWithTag(900)?.frame = button.bounds
