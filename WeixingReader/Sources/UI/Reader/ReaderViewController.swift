@@ -916,11 +916,22 @@ final class ReaderViewController: UIViewController {
             }
             self.refreshTTSBarRate()
         }
+        // 收起听书面板：只关面板，不打断朗读
         panel.onClose = { [weak self] in
             guard let self = self else { return }
             self.activeTTSPanel = nil
             self.stopTTSProgressTimer()
+            if self.tts.isSpeaking || self.tts.isPaused { self.showTTSBar() }
+        }
+        // 显式关闭听书：才真正停止朗读
+        panel.onStopListening = { [weak self] in
+            guard let self = self else { return }
+            self.activeTTSPanel = nil
+            self.stopTTSProgressTimer()
             self.tts.stop()
+            self.speakingRange = nil
+            self.hideTTSBar()
+            self.refreshVisiblePages()
         }
         // 切换音色后立刻用新音色重读
         panel.onVoiceChanged = { [weak self, weak panel] voiceID in
