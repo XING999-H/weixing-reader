@@ -405,7 +405,7 @@ final class ReaderViewController: UIViewController {
             btn.frame = CGRect(x: width - bw - 16,
                                y: btnBottom - bh,
                                width: bw, height: bh)
-            btn.isHidden = !barsVisible
+            // 悬浮按钮常驻显示（微信读书的听书按钮始终可见）
             view.bringSubviewToFront(btn)
         }
         topBar.frame = CGRect(x: 0, y: 0, width: width, height: safeTop + 52)
@@ -415,7 +415,7 @@ final class ReaderViewController: UIViewController {
         bottomBar.frame = CGRect(x: 0, y: height - safeBottom - 56, width: width, height: safeBottom + 56)
         let toolWidth = width / 5
         for (index, subview) in bottomBar.subviews.enumerated() {
-            subview.frame = CGRect(x: CGFloat(index) * toolWidth, y: 4, width: toolWidth, height: 44)
+            subview.frame = CGRect(x: CGFloat(index) * toolWidth, y: (56 - 44) / 2, width: toolWidth, height: 44)
         }
         if let bar = ttsBar {
             bar.frame = CGRect(x: (width - 320) / 2, y: bottomBarTop - 46 - 12, width: 320, height: 46)
@@ -427,6 +427,8 @@ final class ReaderViewController: UIViewController {
         UIView.animate(withDuration: 0.2) {
             self.topBar.alpha = visible ? 1 : 0
             self.bottomBar.alpha = visible ? 1 : 0
+            // 悬浮按钮始终可见
+            self.ttsFloatingButton?.alpha = 1.0
         }
         setNeedsStatusBarAppearanceUpdate()
     }

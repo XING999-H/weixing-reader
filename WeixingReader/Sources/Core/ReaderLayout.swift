@@ -429,9 +429,14 @@ final class ReaderPageView: UIView {
                 let startX = CTLineGetOffsetForStringIndex(line, start, nil)
                 let endX = CTLineGetOffsetForStringIndex(line, end, nil)
                 guard endX > startX else { continue }
-                let flippedHeight = bounds.height
+                // 注意：drawRanges 的 context 已被 draw() 翻转（y 轴向上，原点左下角）
+                // 因此这里直接使用 CoreText 坐标，不能再做 flippedHeight - 翻转
+                // CoreText 坐标系里：
+                //   基线 y = baseline
+                //   行框顶部 = baseline - ascent
+                //   行框底部 = baseline + descent
                 let rect = CGRect(x: layout.metrics.insets.left + startX,
-                                  y: flippedHeight - (baseline + ascent + leading),
+                                  y: flippedHeight - (baseline + descent + leading / 2),
                                   width: endX - startX,
                                   height: ascent + descent + leading)
                 context.setFillColor(color.cgColor)
