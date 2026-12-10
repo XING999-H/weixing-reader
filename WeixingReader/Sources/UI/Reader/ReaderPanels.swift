@@ -621,7 +621,6 @@ final class ReaderFontPanel: UIView {
         let toolWidth = width / CGFloat(max(toolButtons.count, 1))
         for (index, button) in toolButtons.enumerated() {
             button.frame = CGRect(x: CGFloat(index) * toolWidth, y: 4, width: toolWidth, height: 42)
-            button.centerVertically(padding: 2)
         }
     }
 
