@@ -250,6 +250,8 @@ final class ReaderViewController: UIViewController {
 
         view.bringSubviewToFront(topBar)
         view.bringSubviewToFront(bottomBar)
+        if let btn = ttsFloatingButton { view.bringSubviewToFront(btn) }
+        if let bar = ttsBar { view.bringSubviewToFront(bar) }
         prefetchNeighbors()
     }
 
@@ -376,9 +378,9 @@ final class ReaderViewController: UIViewController {
         let tools: [(String, String, Selector)] = [
             ("list.bullet", "目录", #selector(handleCatalogTap)),
             ("slider.horizontal.3", "进度", #selector(handleProgressTap)),
-            ("headphones", "听书", #selector(handleTTSTap)),
-            ("note.text", "笔记", #selector(handleNotesTap)),
-            ("textformat.size", "字体", #selector(handleFontTap))
+            ("textformat.size", "字体", #selector(handleFontTap)),
+            ("sun.max", "亮度", #selector(handleBrightnessTap)),
+            ("ellipsis", "更多", #selector(handleMoreTap))
         ]
         for tool in tools {
             let button = ReaderToolButton(icon: tool.0, title: tool.1)
@@ -397,11 +399,13 @@ final class ReaderViewController: UIViewController {
         // 右下角听书悬浮按钮（悬浮在正文之上，随工具栏显隐）
         if let btn = ttsFloatingButton {
             let bw: CGFloat = 48
-            let bh: CGFloat = 44
+            let bh: CGFloat = 48
+            // 放在底部栏上方 16pt，不被遮挡
             btn.frame = CGRect(x: width - bw - 16,
-                               y: height - safeBottom - bh - 24,
+                               y: height - safeBottom - 56 - bh - 16,
                                width: bw, height: bh)
-            btn.isHidden = !barsVisible
+            // 悬浮按钮始终可见（不随工具栏显隐），只在听书时显示
+            btn.isHidden = !(tts.isSpeaking || tts.isPaused)
         }
         topBar.frame = CGRect(x: 0, y: 0, width: width, height: safeTop + 52)
         backButton.frame = CGRect(x: 12, y: safeTop + 10, width: 32, height: 32)
@@ -413,7 +417,7 @@ final class ReaderViewController: UIViewController {
             subview.frame = CGRect(x: CGFloat(index) * toolWidth, y: 4, width: toolWidth, height: 44)
         }
         if let bar = ttsBar {
-            bar.frame = CGRect(x: (width - 320) / 2, y: height - safeBottom - 104, width: 320, height: 46)
+            bar.frame = CGRect(x: (width - 320) / 2, y: height - safeBottom - 56 - 46 - 12, width: 320, height: 46)
         }
     }
 
@@ -736,6 +740,23 @@ final class ReaderViewController: UIViewController {
         UIView.animate(withDuration: 0.24) {
             panel.frame.origin.y = self.view.bounds.height - panelHeight
         }
+    }
+
+    @objc private func handleBrightnessTap() {
+        // 弹出亮度调节面板（复用字体面板的亮度滑块）
+        handleFontTap()
+    }
+
+    @objc private func handleMoreTap() {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "分享本书", style: .default))
+        sheet.addAction(UIAlertAction(title: "举报内容", style: .default))
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = bottomBar.subviews.last
+            pop.sourceRect = bottomBar.subviews.last?.bounds ?? .zero
+        }
+        present(sheet, animated: true)
     }
 
     @objc private func handleFontTap() {
