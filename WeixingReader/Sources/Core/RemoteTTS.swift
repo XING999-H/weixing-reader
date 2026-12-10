@@ -39,41 +39,157 @@ final class RemoteTTS: NSObject {
     private var isPlaying = false
     private var isPaused = false
 
-    /// 计算每句在原文中的 UTF-16 起始偏移
-    static func sentenceOffsets(in text: String, sentences: [String]) -> [Int] {
-        var offsets: [Int] = []
-        var searchStart = text.startIndex
-        for sentence in sentences {
-            // 跳过空白
-            while searchStart < text.endIndex,
-                  text[searchStart].isWhitespace {
-                searchStart = text.index(after: searchStart)
-            }
-            guard searchStart < text.endIndex else {
-                offsets.append(text.utf16.count)
-                continue
-            }
-            // 找到该句在原文中的位置（去掉首尾空白后匹配）
-            let trimmed = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let range = text.range(of: trimmed, range: searchStart..<text.endIndex) {
-                let offset = text.utf16.distance(from: text.utf16.startIndex, to: range.lowerBound)
-                offsets.append(offset)
-                searchStart = range.upperBound
-            } else {
-                // 匹配失败：用累加估算
-                let prev = offsets.last ?? 0
-                let prevLen = offsets.isEmpty ? 0 : (sentences[max(0, offsets.count - 1)].utf16.count)
-                offsets.append(prev + prevLen)
-            }
+// MARK: - 朗读会话状态（全部只属于一次 speak）
+
+    private var sentences: [String] = []
+    /// 每句在原文中的起始偏移
+    private var sentenceOffsets: [Int] = []
+    /// 每句在原文中的实际长度（不含首尾空白）
+    private var sentenceLengths: [Int] = []
+    /// 本次朗读的原文（用于计算偏移）
+    private var sourceText: String = ""
+    private var cache: [Int: Data] = [:]
+    private var inflight: Set<Int> = []
+    private var retryCount: [Int: Int] = [:]
+    private var currentIndex: Int = 0
+    /// 会话代号：每次 speak/stop 都 +1，旧回调自动作废
+    private var session: Int = 0
+    /// 本次会话的音色与语速（固化，避免中途变化导致串台）
+    private var sessionVoice: String = ""
+    private var sessionSpeed: Float = 1.0
+
+    var onFinished: (() -> Void)?
+    var onFallback: (() -> Void)?
+    /// (当前句索引, 总句数)
+    var onSentenceIndex: ((Int, Int) -> Void)?
+    /// 正在朗读的句子在原文中的字符范围（用于原文实时高亮）
+    var onCharRange: ((NSRange) -> Void)?
+
+    // MARK: - 可用性探测
+
+    private var serverReachable: Bool?
+    private var lastProbeAt: Date?
+    private var consecutiveFailures: Int = 0
+
+    func isAvailable(completion: @escaping (Bool) -> Void) {
+        if let reachable = serverReachable,
+           let at = lastProbeAt,
+           Date().timeIntervalSince(at) < 20 {
+            completion(reachable)
+            return
         }
-        return offsets
+        guard let url = URL(string: "\(baseURL)/health") else {
+            serverReachable = false
+            completion(false)
+            return
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 5.0
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+
+        let started = Date()
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let ok = status == 200 && data != nil
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            AppLog.tts("[TTS] health: status=\(status) ms=\(ms) ok=\(ok) err=\(error?.localizedDescription ?? "-")")
+            DispatchQueue.main.async {
+                self?.serverReachable = ok
+                self?.lastProbeAt = Date()
+                completion(ok)
+            }
+        }.resume()
     }
 
+    func markUnreachable() {
+        serverReachable = false
+        lastProbeAt = Date()
+    }
+
+    // MARK: - 文本切句
+
+    /// 按中文标点切句，并**同时返回每句在原文中的 UTF-16 偏移与长度**。
+    ///
+    /// 关键点：偏移是在切句过程中同步记录的，不做事后字符串匹配，
+    /// 因此不会因为空白/重复文本导致错位。
+    static func splitSentencesWithRanges(_ text: String, maxLength: Int = 80)
+        -> (sentences: [String], offsets: [Int], lengths: [Int]) {
+        var sentences: [String] = []
+        var offsets: [Int] = []
+        var lengths: [Int] = []
+
+        let hard: Set<Character> = ["。", "！", "？", "…", "\n", "!", "?", "\r"]
+        let soft: Set<Character> = ["；", "，", "、", ";", ","]
+
+        // 以 UTF-16 视角遍历，偏移天然与 NSAttributedString / NSRange 一致
+        let ns = text as NSString
+        var i = 0
+        var segStart = -1          // 当前句在原文中的起点
+        var lastSoftBreak = -1     // 最后一个软断点（逗号等）的位置
+
+        func flush(upTo end: Int) {
+            guard segStart >= 0, end > segStart else { return }
+            // 去掉首尾空白
+            var s = segStart, e = end
+            while s < e, isSpace(ns.character(at: s)) { s += 1 }
+            while e > s, isSpace(ns.character(at: e - 1)) { e -= 1 }
+            guard e > s else { segStart = -1; lastSoftBreak = -1; return }
+            sentences.append(ns.substring(with: NSRange(location: s, length: e - s)))
+            offsets.append(s)
+            lengths.append(e - s)
+            segStart = -1
+            lastSoftBreak = -1
+        }
+
+        while i < ns.length {
+            let ch = ns.character(at: i)
+            let scalar = UnicodeScalar(UInt32(ch))
+            let c: Character? = scalar.map { Character($0) }
+
+            if segStart < 0, !isSpace(ch) {
+                segStart = i
+            }
+            guard let chC = c else { i += 1; continue }
+
+            if soft.contains(chC) {
+                lastSoftBreak = i
+            }
+
+            if hard.contains(chC), segStart >= 0 {
+                let segLen = i + 1 - segStart
+                if segLen >= 6 {
+                    flush(upTo: i + 1)
+                }
+            } else if segStart >= 0, i + 1 - segStart >= maxLength {
+                // 超长：优先在软断点切
+                if lastSoftBreak > segStart, lastSoftBreak - segStart > maxLength / 2 {
+                    flush(upTo: lastSoftBreak + 1)
+                } else {
+                    flush(upTo: i + 1)
+                }
+            }
+            i += 1
+        }
+        flush(upTo: ns.length)
+
+        return (sentences, offsets, lengths)
+    }
+
+    private static func isSpace(_ ch: unichar) -> Bool {
+        return ch == 0x20 || ch == 0x09 || ch == 0x0A || ch == 0x0D || ch == 0x3000
+    }
+
+    /// 兼容旧接口：仅返回句子文本
+    static func splitSentences(_ text: String, maxLength: Int = 80) -> [String] {
+        return splitSentencesWithRanges(text, maxLength: maxLength).sentences
+    }
     // MARK: - 朗读会话状态（全部只属于一次 speak）
 
     private var sentences: [String] = []
     /// 每句在原文中的起始偏移
     private var sentenceOffsets: [Int] = []
+    /// 每句在原文中的实际长度（不含首尾空白）
+    private var sentenceLengths: [Int] = []
     /// 本次朗读的原文（用于计算偏移）
     private var sourceText: String = ""
     private var cache: [Int: Data] = [:]
@@ -183,8 +299,10 @@ final class RemoteTTS: NSObject {
         let mySession = session
 
         sourceText = text
-        sentences = RemoteTTS.splitSentences(text)
-        sentenceOffsets = RemoteTTS.sentenceOffsets(in: text, sentences: sentences)
+        let parsed = RemoteTTS.splitSentencesWithRanges(text)
+        sentences = parsed.sentences
+        sentenceOffsets = parsed.offsets
+        sentenceLengths = parsed.lengths
         guard !sentences.isEmpty else { return false }
 
         sessionVoice = voiceID
@@ -329,7 +447,9 @@ final class RemoteTTS: NSObject {
             // 回调该句在原文中的字符范围，供原文实时高亮
             if index < sentenceOffsets.count {
                 let start = sentenceOffsets[index]
-                let len = sentences[index].utf16.count
+                let len = index < sentenceLengths.count
+                    ? sentenceLengths[index]
+                    : sentences[index].utf16.count
                 onCharRange?(NSRange(location: start, length: len))
             }
             // 边播边预取后续
@@ -383,6 +503,7 @@ final class RemoteTTS: NSObject {
         isPaused = false
         sentences = []
         sentenceOffsets = []
+        sentenceLengths = []
         cache.removeAll()
         inflight.removeAll()
         retryCount.removeAll()

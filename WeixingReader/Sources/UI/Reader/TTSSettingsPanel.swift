@@ -15,6 +15,8 @@ final class TTSSettingsPanel: UIViewController {
 
     var onChanged: ((ReaderSettings) -> Void)?
     var onClose: (() -> Void)?
+    /// 显式关闭听书（停止朗读）
+    var onStopListening: (() -> Void)?
     var onTogglePlay: (() -> Void)?
     var onPrevious: (() -> Void)?
     var onNext: (() -> Void)?
@@ -310,15 +312,18 @@ final class TTSSettingsPanel: UIViewController {
 
     @objc private func handleClose() {
         onChanged?(settings)
-        onClose?()
-        dismiss(animated: true)
+        dismiss(animated: true) { [weak self] in
+            self?.onClose?()
+        }
     }
 
     @objc private func handleMore() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "关闭听书", style: .destructive) { [weak self] _ in
-            self?.onClose?()
-            self?.dismiss(animated: true)
+            guard let self = self else { return }
+            self.dismiss(animated: true) {
+                self.onStopListening?()
+            }
         })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let pop = sheet.popoverPresentationController {
@@ -402,9 +407,12 @@ final class TTSSettingsPanel: UIViewController {
 
     @objc private func handleSource() {
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "回到原文", style: .default) { [weak self] _ in
-            self?.onClose?()
-            self?.dismiss(animated: true)
+        sheet.addAction(UIAlertAction(title: "回到原文（继续朗读）", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            // 只收起面板，朗读继续
+            self.dismiss(animated: true) {
+                self.onClose?()
+            }
         })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let pop = sheet.popoverPresentationController {
