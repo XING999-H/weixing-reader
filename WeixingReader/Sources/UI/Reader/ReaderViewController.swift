@@ -29,6 +29,8 @@ final class ReaderViewController: UIViewController {
     private var ttsBar: UIView?
     /// 当前打开的听书面板
     private weak var activeTTSPanel: TTSSettingsPanel?
+    /// 右下角听书悬浮按钮
+    private var ttsFloatingButton: TTSFloatingButton?
     private var ttsBarLabel: UILabel?
     private var ttsToggleButton: UIButton?
     private var ttsSpeedButton: UIButton?
@@ -70,6 +72,7 @@ final class ReaderViewController: UIViewController {
         setupLoadingIndicator()
         setupBars()
         setupTTS()
+        setupFloatingTTS()
         loadChapters()
         startReadingTimer()
         NotificationCenter.default.addObserver(self,
@@ -390,6 +393,16 @@ final class ReaderViewController: UIViewController {
         let height = view.bounds.height
         let safeTop = view.safeAreaInsets.top
         let safeBottom = view.safeAreaInsets.bottom
+
+        // 右下角听书悬浮按钮（悬浮在正文之上，随工具栏显隐）
+        if let btn = ttsFloatingButton {
+            let bw: CGFloat = 88
+            let bh: CGFloat = 44
+            btn.frame = CGRect(x: width - bw - 16,
+                               y: height - safeBottom - bh - 24,
+                               width: bw, height: bh)
+            btn.isHidden = !barsVisible
+        }
         topBar.frame = CGRect(x: 0, y: 0, width: width, height: safeTop + 52)
         backButton.frame = CGRect(x: 12, y: safeTop + 10, width: 32, height: 32)
         titleLabel.frame = CGRect(x: 56, y: safeTop + 12, width: width - 112, height: 24)
@@ -804,6 +817,36 @@ final class ReaderViewController: UIViewController {
 
     // MARK: - 听书
 
+    /// 右下角听书悬浮按钮（微信读书风格双圆）
+    private func setupFloatingTTS() {
+        let btn = TTSFloatingButton()
+        btn.isHidden = true
+        btn.onTapListen = { [weak self] in
+            self?.handleTTSOptionsTap()
+        }
+        btn.onTapAI = { [weak self] in
+            guard let self = self else { return }
+            // 直接开始朗读
+            if !(self.tts.isSpeaking && !self.tts.isPaused) {
+                let idx = max(0, self.currentLocation.chapterIndex)
+                var offset = 0
+                if let layout = self.layouts[idx], self.currentLocation.pageIndex < layout.pages.count {
+                    offset = layout.pages[self.currentLocation.pageIndex].charStart
+                }
+                self.startSpeaking(chapterIndex: idx, from: offset)
+                self.showTTSBar()
+            }
+        }
+        view.addSubview(btn)
+        ttsFloatingButton = btn
+    }
+
+    /// 用 TTS 状态更新悬浮按钮
+    private func updateFloatingButton() {
+        guard let btn = ttsFloatingButton else { return }
+        btn.isSpeaking = tts.isSpeaking && !tts.isPaused
+    }
+
     private func setupTTS() {
         tts.onRange = { [weak self] range in
             self?.handleTTSRange(range)
@@ -813,6 +856,7 @@ final class ReaderViewController: UIViewController {
         }
         tts.onStateChanged = { [weak self] playing in
             self?.updateTTSBar(playing: playing)
+            self?.updateFloatingButton()
         }
     }
 
