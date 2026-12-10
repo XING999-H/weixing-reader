@@ -46,6 +46,22 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
             guard let self = self, self.currentEngine == .remote else { return }
             self.fallbackToLocalOrSystem()
         }
+        // 预取深度（首句之后基本无缝）
+        RemoteTTS.shared.prefetchDepth = 3
+    }
+
+    /// 预取下一章开头，减少翻章时的等待
+    func prefetchNextChapter(_ text: String) {
+        guard currentEngine == .remote, !text.isEmpty else { return }
+        // 只预取前几句，避免浪费流量
+        let head = TTSPlayer.headSentences(text, maxCount: 2)
+        RemoteTTS.shared.prefetchExtra(text: head)
+    }
+
+    /// 取文本前 n 句
+    static func headSentences(_ text: String, maxCount: Int) -> String {
+        let parts = RemoteTTS.splitSentences(text)
+        return parts.prefix(maxCount).joined()
     }
 
     // MARK: - 音色列表

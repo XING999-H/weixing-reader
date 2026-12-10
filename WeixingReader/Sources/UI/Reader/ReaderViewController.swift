@@ -845,6 +845,12 @@ final class ReaderViewController: UIViewController {
                   from: offset,
                   rate: settings.speechRate,
                   voiceID: settings.speechVoice)
+        // 后台预取下一章开头（跨章无缝衔接）
+        let next = chapterIndex + 1
+        if next < chapters.count {
+            let head = TTSPlayer.headSentences(chapters[next].text, maxCount: 2)
+            tts.prefetchNextChapter(head)
+        }
     }
 
     /// 听书面板：语速 / 音色
