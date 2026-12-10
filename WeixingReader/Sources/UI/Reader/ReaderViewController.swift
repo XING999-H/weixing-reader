@@ -106,7 +106,12 @@ final class ReaderViewController: UIViewController {
         super.viewWillDisappear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
         saveProgress()
-        tts.stop()
+        // 支持后台播放：App 退到后台时继续朗读
+        // 只有真正离开阅读页（被 pop 或 dismiss）才停止
+        if isMovingFromParent || isBeingDismissed {
+            tts.stop()
+            speakingRange = nil
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -1190,7 +1195,7 @@ extension ReaderViewController: UIPageViewControllerDataSource, UIPageViewContro
 }
 
 /// 底部工具栏按钮
-private final class ReaderToolButton: UIControl {
+final class ReaderToolButton: UIControl {
 
     private let iconView = UIImageView()
     private let label = UILabel.make(font: Fonts.regular(10), color: Theme.textSecondary, alignment: .center)

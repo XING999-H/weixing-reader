@@ -351,7 +351,7 @@ final class ReaderFontPanel: UIView {
 
     // 底部工具行
     private let bottomBar = UIView()
-    private var toolButtons: [UIButton] = []
+    private var toolButtons: [ReaderToolButton] = []
 
     /// 背景选项：直接映射到 Theme.readerThemes 的索引，点击后真正切换阅读背景
     /// （第一项对应当前"颜色"选中的主题，其余依次为黄/绿/黑）
@@ -506,8 +506,8 @@ final class ReaderFontPanel: UIView {
         faceScroll.showsHorizontalScrollIndicator = false
         faceScroll.addSubview(faceStack)
 
-        // 底部工具行：目录 / 主题 / 字体 / 听书 / 更多
-        bottomBar.backgroundColor = UIColor(hex: 0xF8F8FA)
+        // 底部工具行：与阅读器底部栏保持完全一致的样式（ReaderToolButton）
+        bottomBar.backgroundColor = Theme.card
         let tools: [(String, String, Selector)] = [
             ("list.bullet", "目录", #selector(handleToolCatalog)),
             ("circle.lefthalf.fill", "翻页", #selector(handleToolTurn)),
@@ -516,13 +516,8 @@ final class ReaderFontPanel: UIView {
             ("ellipsis", "更多", #selector(handleToolMore))
         ]
         for tool in tools {
-            let button = UIButton(type: .system)
-            button.setImage(UIImage(systemName: tool.0), for: .normal)
-            button.setTitle(" " + tool.1, for: .normal)
+            let button = ReaderToolButton(icon: tool.0, title: tool.1)
             button.tintColor = Theme.textSecondary
-            button.setTitleColor(Theme.textSecondary, for: .normal)
-            button.titleLabel?.font = Fonts.regular(11)
-            button.tag = toolButtons.count
             button.addTarget(self, action: tool.2, for: .touchUpInside)
             bottomBar.addSubview(button)
             toolButtons.append(button)
