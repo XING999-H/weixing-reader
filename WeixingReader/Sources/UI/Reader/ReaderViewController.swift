@@ -1206,6 +1206,9 @@ final class ReaderToolButton: UIControl {
         iconView.contentMode = .scaleAspectFit
         iconView.tintColor = Theme.textSecondary
         label.text = title
+        // 关键：关闭子视图的交互，否则触摸被图标/文字吃掉，UIControl 收不到 touchUpInside
+        iconView.isUserInteractionEnabled = false
+        label.isUserInteractionEnabled = false
         addSubviews(iconView, label)
     }
 

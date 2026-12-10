@@ -3,7 +3,7 @@
 set -euo pipefail
 
 APP_NAME="${APP_NAME:-WeixingReader}"
-VERSION="${VERSION:-1.9.1}"
+VERSION="${VERSION:-1.9.2}"
 BUILD_CONFIG="${BUILD_CONFIG:-Release}"
 PRODUCTS_DIR="build/Build/Products/${BUILD_CONFIG}-iphoneos"
 APP_PATH="${PRODUCTS_DIR}/${APP_NAME}.app"
