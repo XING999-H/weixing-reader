@@ -750,7 +750,20 @@ final class ReaderViewController: UIViewController {
         }
     }
 
+    @objc private func handleMoreTap() {
     @objc private func handleFontTap() {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "书籍详情", style: .default) { [weak self] _ in
+            self?.handleBack()
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = self.view
+            pop.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 0, height: 0)
+        }
+        present(sheet, animated: true)
+    }
+
         setBarsVisible(false)
         dismissOverlays()
         // 微信读书风格面板：亮度条 + 颜色 + 背景 + 字号 + 字体 + 底部工具行
@@ -760,6 +773,26 @@ final class ReaderViewController: UIViewController {
         panel.onClose = { [weak self] in self?.dismissOverlays() }
         panel.onSettingsChanged = { [weak self] newSettings in
             self?.apply(settings: newSettings)
+        // 底部工具行：目录 / 翻页 / 字体 / 听书 / 更多
+        panel.onToolTap = { [weak self] index in
+            guard let self = self else { return }
+            self.dismissOverlays()
+            switch index {
+            case 0:  // 目录
+                self.handleCatalogTap()
+            case 1:  // 翻页模式切换
+                self.settings.pageTurnMode = (self.settings.pageTurnMode == .curl) ? .slide : .curl
+                LibraryStore.shared.updateSettings { $0.pageTurnMode = self.settings.pageTurnMode }
+                self.buildPageViewController(resetTo: self.currentLocation)
+                self.showToast(self.settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移")
+            case 2:  // 字体：重新打开字体面板
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.handleFontTap() }
+            case 3:  // 听书
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.handleTTSOptionsTap() }
+            default: // 更多
+                self.handleMoreTap()
+            }
+        }
         }
         dimBackground()
         view.addSubview(panel)

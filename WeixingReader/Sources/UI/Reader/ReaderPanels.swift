@@ -322,6 +322,8 @@ final class ReaderFontPanel: UIView {
 
     var onClose: (() -> Void)?
     var onSettingsChanged: ((ReaderSettings) -> Void)?
+    /// 底部工具行回调：0=目录 1=翻页 2=字体 3=听书 4=更多
+    var onToolTap: ((Int) -> Void)?
 
     private var settings: ReaderSettings
 
@@ -659,11 +661,11 @@ final class ReaderFontPanel: UIView {
         notifyChange()
     }
 
-    @objc private func handleToolCatalog() { onClose?() }
-    @objc private func handleToolTurn() { onClose?() }
-    @objc private func handleToolFont() { onClose?() }
-    @objc private func handleToolTTS() { onClose?() }
-    @objc private func handleToolMore() { onClose?() }
+    @objc private func handleToolCatalog() { onToolTap?(0) }
+    @objc private func handleToolTurn() { onToolTap?(1) }
+    @objc private func handleToolFont() { onToolTap?(2) }
+    @objc private func handleToolTTS() { onToolTap?(3) }
+    @objc private func handleToolMore() { onToolTap?(4) }
 }
 
 extension UIButton {
