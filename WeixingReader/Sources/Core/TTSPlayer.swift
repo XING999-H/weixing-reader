@@ -62,29 +62,90 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     private var currentText: String = ""
     private var currentOffset: Int = 0
 
+    /// 当前活跃的播放器（同一时间只应有一个在朗读）
+    /// 换书会新建 TTSPlayer，旧的必须让位，否则会抢 RemoteTTS 的回调
+    private static weak var active: TTSPlayer?
+
+    private var isActive: Bool { TTSPlayer.active === self }
+
+    /// 接管播放权：停止旧实例，成为活跃播放器
+    func becomeActive() {
+        if let old = TTSPlayer.active, old !== self {
+            old.stop()
+            old.onRange = nil
+            old.onChapterFinished = nil
+            old.onStateChanged = nil
+            old.onEngineChanged = nil
+            AppLog.tts("[TTS] active player handover")
+        }
+        TTSPlayer.active = self
+    }
+
     override init() {
         super.init()
         synthesizer.delegate = self
-        // 在线语音失败 → 回退
-        RemoteTTS.shared.onFallback = { [weak self] in
-            guard let self = self, self.currentEngine == .remote else { return }
-            self.fallbackToLocalOrSystem()
-        }
-        // 预取深度：网络不稳时加大，抵消抖动
+
+        // 全局参数只设置一次
         RemoteTTS.shared.prefetchDepth = 5
         RemoteTTS.shared.requestTimeout = 20
         RemoteTTS.shared.maxRetries = 2
+
+        // 回退回调：只有活跃实例才响应，避免换书后旧实例抢事件
+        RemoteTTS.shared.onFallback = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self = self, self.isActive, self.currentEngine == .remote else { return }
+                self.fallbackToLocalOrSystem()
+            }
+        }
+    }
+
+    deinit {
+        if TTSPlayer.active === self {
+            TTSPlayer.active = nil
+        }
+        AppLog.tts("[TTS] player deinit")
     }
 
     // MARK: - 音色列表
 
-    /// 微信读书风格 4 个在线音色
-    static let onlineVoices: [(id: String, name: String)] = [
+    /// 微信读书 4 个主推音色
+    static let primaryVoices: [(id: String, name: String)] = [
         ("ai_female_2025a", "AI女声 2025A"),
         ("ai_female_2025b", "AI女声 2025B"),
         ("ai_male_2025a", "AI男生 2025A"),
         ("ai_male_2025b", "AI男生 2025B")
     ]
+
+    /// 更多热门音色（与服务端一致）
+    static let extraVoices: [(id: String, name: String)] = [
+        ("xiaoxiao", "晓晓·温暖女声"),
+        ("xiaoyi", "晓伊·活泼女声"),
+        ("yunxi", "云希·阳光男声"),
+        ("yunyang", "云扬·播音男声"),
+        ("yunxia", "云夏·少年音"),
+        ("yunjian", "云健·浑厚男声"),
+        ("xiaobei", "晓北·东北话"),
+        ("xiaoni", "晓妮·陕西话"),
+        ("hiugaai", "曉佳·粤语女声"),
+        ("hiumaan", "曉曼·粤语女声"),
+        ("wanlung", "雲龍·粤语男声"),
+        ("hsiaochen", "曉臻·台湾女声"),
+        ("hsiaoyu", "曉雨·台湾女声"),
+        ("yunjhe", "雲哲·台湾男声")
+    ]
+
+    /// 全部音色
+    static var allVoices: [(id: String, name: String)] {
+        primaryVoices + extraVoices
+    }
+
+    /// 音色 id → 显示名
+    static func voiceDisplayName(for id: String) -> String? {
+        allVoices.first(where: { $0.id == id })?.name
+    }
+
+    /// 兼容旧名
+    static var onlineVoices: [(id: String, name: String)] { primaryVoices }
 
     /// 离线音色（回退用）
     static var offlineVoices: [LocalTTS.Voice] {
@@ -143,11 +204,13 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         let offset = max(0, min(startOffset, nsText.length - 1))
         let remaining = nsText.substring(from: offset)
 
+        becomeActive()
         baseOffset = offset
         currentText = chapterText
         currentOffset = offset
         currentVoiceID = voiceID ?? TTSPlayer.defaultVoiceID
         currentRate = rate
+        AppLog.tts("[TTS] speak voice=\(currentVoiceID) rate=\(rate)")
 
         // 1) 在线神经网络语音（先探测，不可达直接跳过）
         RemoteTTS.shared.isAvailable { [weak self] reachable in

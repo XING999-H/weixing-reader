@@ -355,11 +355,65 @@ final class ReaderFontPanel: UIView {
 
     /// 背景选项：直接映射到 Theme.readerThemes 的索引，点击后真正切换阅读背景
     /// （第一项对应当前"颜色"选中的主题，其余依次为黄/绿/黑）
+    /// 生成背景纹理（0 纯白 / 1 细纹 / 2 纸纹 / 3 暖沙 / 4 天青）
+    static func backgroundTexture(style: Int) -> UIImage {
+        let size = CGSize(width: 120, height: 60)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            switch style {
+            case 0:
+                UIColor.white.setFill()
+                cg.fill(CGRect(origin: .zero, size: size))
+            case 1:
+                UIColor(hex: 0xFBFBF9).setFill()
+                cg.fill(CGRect(origin: .zero, size: size))
+                UIColor(hex: 0xEDEDE9).setStroke()
+                cg.setLineWidth(0.5)
+                var x: CGFloat = 0
+                while x < size.width {
+                    cg.move(to: CGPoint(x: x, y: 0))
+                    cg.addLine(to: CGPoint(x: x, y: size.height))
+                    x += 4
+                }
+                cg.strokePath()
+            case 2:
+                UIColor(hex: 0xF7F3E8).setFill()
+                cg.fill(CGRect(origin: .zero, size: size))
+                UIColor(hex: 0xE8E0CC).setStroke()
+                cg.setLineWidth(0.6)
+                for i in 0..<14 {
+                    let y = CGFloat(i) * 4.5
+                    cg.move(to: CGPoint(x: 0, y: y))
+                    cg.addLine(to: CGPoint(x: size.width, y: y + 1.5))
+                }
+                cg.strokePath()
+            case 3:
+                let top = UIColor(hex: 0xF6EADC).cgColor
+                let bottom = UIColor(hex: 0xEFDCC6).cgColor
+                if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                      colors: [top, bottom] as CFArray, locations: [0, 1]) {
+                    cg.drawLinearGradient(g, start: .zero,
+                                          end: CGPoint(x: size.width, y: size.height), options: [])
+                }
+            default:
+                let top = UIColor(hex: 0xDCE8F2).cgColor
+                let bottom = UIColor(hex: 0xC9DCEA).cgColor
+                if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                      colors: [top, bottom] as CFArray, locations: [0, 1]) {
+                    cg.drawLinearGradient(g, start: .zero,
+                                          end: CGPoint(x: 0, y: size.height), options: [])
+                }
+            }
+        }
+    }
+
     private static let backgroundOptions: [(String, Int)] = [
         ("白色", 0),
         ("黄色", 1),
         ("绿色", 2),
-        ("黑色", 3)
+        ("暖沙", 1),
+        ("天青", 0)
     ]
     init(settings: ReaderSettings) {
         self.settings = settings
@@ -404,18 +458,21 @@ final class ReaderFontPanel: UIView {
             colorButtons.append(button)
         }
 
-        // 背景按钮（复用主题色，点击即切换阅读背景）
-        for option in Self.backgroundOptions {
+        // 背景按钮（微信读书风格纹理卡片）
+        for (index, option) in Self.backgroundOptions.enumerated() {
             let button = UIButton(type: .system)
             button.tag = option.1
-            let themeOption = Theme.readerTheme(at: option.1)
-            button.backgroundColor = themeOption.background
-            button.layer.cornerRadius = 18
+            button.backgroundColor = .clear
+            button.layer.cornerRadius = 20
             button.layer.borderWidth = 1
             button.layer.borderColor = UIColor(hex: 0xE6E6E8).cgColor
-            button.setTitle(option.1 == 3 ? "☾" : "", for: .normal)
-            button.setTitleColor(.white, for: .normal)
-            button.titleLabel?.font = UIFont.systemFont(ofSize: 16)
+            button.clipsToBounds = true
+            // 纹理层
+            let layerView = UIImageView(image: Self.backgroundTexture(style: index))
+            layerView.contentMode = .scaleAspectFill
+            layerView.isUserInteractionEnabled = false
+            layerView.tag = 900
+            button.addSubview(layerView)
             button.addTarget(self, action: #selector(handleBackgroundTap(_:)), for: .touchUpInside)
             bgButtons.append(button)
         }
@@ -535,16 +592,23 @@ final class ReaderFontPanel: UIView {
                                   height: colorHeight)
         }
 
-        // 背景
+        // 背景（微信读书风格：圆角矩形纹理卡片）
         bgTitle.frame = CGRect(x: 20, y: colorTop + colorHeight + 14, width: 60, height: 18)
         let bgTop = bgTitle.frame.maxY + 8
+        let bgCount = max(1, bgButtons.count)
+        let totalW = bounds.width - 40
+        let gap: CGFloat = 10
+        let cardW = (totalW - gap * CGFloat(bgCount - 1)) / CGFloat(bgCount)
+        let cardH: CGFloat = 38
         for (index, button) in bgButtons.enumerated() {
-            let size: CGFloat = 38
-            button.frame = CGRect(x: 20 + CGFloat(index) * (size + 16), y: bgTop, width: size, height: size)
+            button.frame = CGRect(x: 20 + CGFloat(index) * (cardW + gap),
+                                  y: bgTop, width: cardW, height: cardH)
+            button.layer.cornerRadius = 10
+            button.viewWithTag(900)?.frame = button.bounds
         }
 
         // 字号
-        let sizeTop = bgTop + 38 + 16
+        let sizeTop = bgTop + cardH + 16
         fontTitle.frame = CGRect(x: 20, y: sizeTop + 6, width: 41, height: 18)
         sizeMinus.frame = CGRect(x: 70, y: sizeTop, width: 44, height: 32)
         sizeValue.frame = CGRect(x: 118, y: sizeTop + 6, width: 44, height: 20)

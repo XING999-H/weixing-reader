@@ -27,6 +27,8 @@ final class ReaderViewController: UIViewController {
     private var selectionMenu: ReaderSelectionMenu?
     private var selectionDismissControl: UIControl?
     private var ttsBar: UIView?
+    /// 当前打开的听书面板
+    private weak var activeTTSPanel: TTSSettingsPanel?
     private var ttsBarLabel: UILabel?
     private var ttsToggleButton: UIButton?
     private var ttsSpeedButton: UIButton?
@@ -850,8 +852,25 @@ final class ReaderViewController: UIViewController {
 
     /// 听书面板：语速 / 音色
     @objc private func handleTTSOptionsTap() {
-        let panel = TTSSettingsPanel(settings: settings)
-        panel.tts = tts
+        // 先暂停当前朗读，打开全屏听书面板
+        let wasPlaying = tts.isSpeaking && !tts.isPaused
+        if tts.isSpeaking || tts.isPaused { tts.stop() }
+
+        let chapterIdx = currentLocation.chapterIndex
+        let chapter = chapterIdx >= 0 && chapterIdx < chapters.count ? chapters[chapterIdx] : nil
+        let panel = TTSSettingsPanel(
+            settings: settings,
+            bookTitle: book.title,
+            coverImage: coverImage(),
+            chapterTitle: chapter?.title ?? "",
+            chapterIndex: chapterIdx,
+            chapterCount: chapters.count
+        )
+        activeTTSPanel = panel
+        panel.isPlaying = wasPlaying
+        panel.currentTime = 0
+        panel.totalTime = max(60, Double(chapter?.text.count ?? 300) * 0.22)
+
         panel.onChanged = { [weak self] newSettings in
             guard let self = self else { return }
             self.settings = newSettings
@@ -860,18 +879,115 @@ final class ReaderViewController: UIViewController {
                 current.speechVoice = newSettings.speechVoice
             }
             self.refreshTTSBarRate()
-            // 正在朗读时立刻应用新语速/音色
-            if self.tts.isSpeaking || self.tts.isPaused {
-                if let currentLayout = self.layouts[self.currentLocation.chapterIndex],
-                   self.currentLocation.pageIndex < currentLayout.pages.count {
-                    let offset = currentLayout.pages[self.currentLocation.pageIndex].charStart
-                    self.startSpeaking(chapterIndex: self.currentLocation.chapterIndex, from: offset)
+        }
+        panel.onClose = { [weak self] in
+            self?.activeTTSPanel = nil
+        }
+        panel.onTogglePlay = { [weak self, weak panel] in
+            guard let self = self, let panel = panel else { return }
+            if self.tts.isSpeaking && !self.tts.isPaused {
+                self.tts.pause()
+                panel.isPlaying = false
+            } else if self.tts.isPaused {
+                self.tts.resume()
+                panel.isPlaying = true
+            } else {
+                let idx = max(0, self.currentLocation.chapterIndex)
+                if let layout = self.layouts[idx], self.currentLocation.pageIndex < layout.pages.count {
+                    self.startSpeaking(chapterIndex: idx, from: layout.pages[self.currentLocation.pageIndex].charStart)
+                } else {
+                    self.startSpeaking(chapterIndex: idx, from: 0)
                 }
+                panel.isPlaying = true
             }
+            panel.updatePlayIcon()
+        }
+        panel.onPrevious = { [weak self, weak panel] in
+            guard let self = self, let panel = panel else { return }
+            let idx = self.currentLocation.chapterIndex - 1
+            if idx >= 0 {
+                self.jumpToChapter(idx, pageIndex: 0, continueTTS: true)
+                panel.refreshAll()
+            }
+        }
+        panel.onNext = { [weak self, weak panel] in
+            guard let self = self, let panel = panel else { return }
+            let idx = self.currentLocation.chapterIndex + 1
+            if idx < self.chapters.count {
+                self.jumpToChapter(idx, pageIndex: 0, continueTTS: true)
+                panel.refreshAll()
+            }
+        }
+        panel.onSeek = { [weak self] delta in
+            guard let self = self else { return }
+            self.seekTTS(bySeconds: delta)
+        }
+        panel.onOpenChapters = { [weak self] in
+            self?.handleTTSChapterList()
         }
         present(panel, animated: true)
     }
 
+    /// 书封面图（按 coverHue 生成渐变色块 + 书名首字，与书架样式一致）
+    private func coverImage() -> UIImage? {
+        let size = CGSize(width: 240, height: 340)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let hue = CGFloat(book.coverHue)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let top = UIColor(hue: hue, saturation: 0.45, brightness: 0.52, alpha: 1).cgColor
+            let bottom = UIColor(hue: hue, saturation: 0.55, brightness: 0.34, alpha: 1).cgColor
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                     colors: [top, bottom] as CFArray,
+                                     locations: [0, 1]) {
+                cg.drawLinearGradient(grad,
+                                      start: .zero,
+                                      end: CGPoint(x: 0, y: size.height),
+                                      options: [])
+            }
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 76, weight: .medium),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.92)
+            ]
+            let ch = String(book.title.prefix(1))
+            let sz = ch.size(withAttributes: attrs)
+            ch.draw(at: CGPoint(x: (size.width - sz.width) / 2,
+                                y: (size.height - sz.height) / 2 - 20),
+                    withAttributes: attrs)
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 18, weight: .regular),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.75)
+            ]
+            let t = book.title as NSString
+            let tsz = t.size(withAttributes: titleAttrs)
+            t.draw(at: CGPoint(x: (size.width - min(tsz.width, size.width - 20)) / 2,
+                               y: size.height - 56),
+                   withAttributes: titleAttrs)
+        }
+    }
+
+    /// 快进/快退若干秒（按已朗读字数估算）
+    private func seekTTS(bySeconds delta: Int) {
+        guard chapters.indices.contains(currentLocation.chapterIndex) else { return }
+        let text = chapters[currentLocation.chapterIndex].text as NSString
+        guard text.length > 0 else { return }
+        // 估算：中文约 4.5 字/秒
+        let chars = Int(Double(abs(delta)) * 4.5)
+        let layout = layouts[currentLocation.chapterIndex]
+        var base = 0
+        if let layout = layout, currentLocation.pageIndex < layout.pages.count {
+            base = layout.pages[currentLocation.pageIndex].charStart
+        }
+        let target = max(0, min(text.length - 1, base + (delta >= 0 ? chars : -chars)))
+        startSpeaking(chapterIndex: currentLocation.chapterIndex, from: target)
+        activeTTSPanel?.isPlaying = true
+        activeTTSPanel?.updatePlayIcon()
+    }
+
+    /// 章节列表（听书用）
+    private func handleTTSChapterList() {
+        handleCatalogTap()
+    }
     private func handleTTSRange(_ range: NSRange) {
         guard tts.isSpeaking || tts.isPaused else { return }
         speakingRange = range

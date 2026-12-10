@@ -235,7 +235,10 @@ struct ReaderSettings: Codable {
     /// 兼容旧版本设置：把「AI女声 2025A」这类占位音色名迁移到真实语音包 id
     mutating func migrateLegacyVoiceIfNeeded() {
         // 有效值
-        let valid = ["ai_female_2025a", "ai_female_2025b", "ai_male_2025a", "ai_male_2025b"]
+        let valid = ["ai_female_2025a", "ai_female_2025b", "ai_male_2025a", "ai_male_2025b",
+                     "xiaoxiao", "xiaoyi", "yunxi", "yunyang", "yunxia", "yunjian",
+                     "xiaobei", "xiaoni", "hiugaai", "hiumaan", "wanlung",
+                     "hsiaochen", "hsiaoyu", "yunjhe"]
         if valid.contains(speechVoice) { return }
         // 把各种历史值/离线的模型 id 映射回在线音色
         let male = speechVoice.contains("male") || speechVoice == "chaowen"
