@@ -3,9 +3,15 @@ import AVFoundation
 
 /// 在线神经网络语音（调用自建 TTS 服务器，edge-tts / Azure 神经网络音色）
 ///
-/// 关键设计：**句子级预取**
-/// 把长文本切成句子，边播边按顺序往后预取（默认预取 2 句）。
-/// 这样除了第一句需要等服务器合成，后续句子基本无缝衔接。
+/// 核心机制：**句子级流水线预取**
+/// 1. 按标点把文本切成句子
+/// 2. 播放第 N 句时，后台并行合成 N+1 … N+prefetchDepth
+/// 3. 每句音频带三元组校验（session / 音色 / 语速），任何不匹配立即丢弃
+///
+/// 设计约束（务必保持）：
+/// - 句子队列**只属于当前一次朗读**，绝不跨章追加
+/// - 每次 speak() 都递增 session，旧请求的回包一律作废
+/// - 音色/语速在请求发出时就固化进 URL，回包按索引放回，不会串台
 final class RemoteTTS: NSObject {
 
     static let shared = RemoteTTS()
@@ -17,43 +23,50 @@ final class RemoteTTS: NSObject {
     static let defaultBaseURL = "http://106.55.30.37:8765"
     var baseURL: String = RemoteTTS.defaultBaseURL
 
-    /// 预取深度（往后预合成几句）
-    var prefetchDepth: Int = 2
+    /// 预取深度：播放当前句时，往后预合成几句
+    /// 网络不稳时可以加大（内存占用 = 句数 × 30KB 左右）
+    var prefetchDepth: Int = 5
+    /// 单次请求超时（秒）。网络差时适当加大
+    var requestTimeout: TimeInterval = 20
+    /// 同一句最大重试次数
+    var maxRetries: Int = 2
 
     private let audioQueue = DispatchQueue(label: "com.weixing.remotetts.audio", qos: .userInteractive)
-    private let netQueue = DispatchQueue(label: "com.weixing.remotetts.net", qos: .userInitiated, attributes: .concurrent)
+    private let netQueue = DispatchQueue(label: "com.weixing.remotetts.net",
+                                         qos: .userInitiated, attributes: .concurrent)
 
     private var player: AVAudioPlayer?
     private var isPlaying = false
+    private var isPaused = false
 
-    /// 句子队列
+    // MARK: - 朗读会话状态（全部只属于一次 speak）
+
     private var sentences: [String] = []
-    /// 已缓存音频（索引 → MP3 数据）
     private var cache: [Int: Data] = [:]
-    /// 正在请求中的索引
     private var inflight: Set<Int> = []
-    /// 当前播放索引
+    private var retryCount: [Int: Int] = [:]
     private var currentIndex: Int = 0
-    /// 当前音色/语速（缓存失效判断用）
-    private var cacheVoice: String = ""
-    private var cacheSpeed: Float = 1.0
-    /// 会话代号：stop() 后旧请求的回调自动作废
+    /// 会话代号：每次 speak/stop 都 +1，旧回调自动作废
     private var session: Int = 0
+    /// 本次会话的音色与语速（固化，避免中途变化导致串台）
+    private var sessionVoice: String = ""
+    private var sessionSpeed: Float = 1.0
 
     var onFinished: (() -> Void)?
     var onFallback: (() -> Void)?
-    /// 当前朗读到第几句（用于高亮/进度）
+    /// (当前句索引, 总句数)
     var onSentenceIndex: ((Int, Int) -> Void)?
 
     // MARK: - 可用性探测
 
     private var serverReachable: Bool?
     private var lastProbeAt: Date?
+    private var consecutiveFailures: Int = 0
 
     func isAvailable(completion: @escaping (Bool) -> Void) {
         if let reachable = serverReachable,
            let at = lastProbeAt,
-           Date().timeIntervalSince(at) < 30 {
+           Date().timeIntervalSince(at) < 20 {
             completion(reachable)
             return
         }
@@ -63,10 +76,15 @@ final class RemoteTTS: NSObject {
             return
         }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 3.0
+        request.timeoutInterval = 5.0
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
-            let ok = (response as? HTTPURLResponse)?.statusCode == 200 && data != nil
+
+        let started = Date()
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let ok = status == 200 && data != nil
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            AppLog.tts("[TTS] health: status=\(status) ms=\(ms) ok=\(ok) err=\(error?.localizedDescription ?? "-")")
             DispatchQueue.main.async {
                 self?.serverReachable = ok
                 self?.lastProbeAt = Date()
@@ -82,13 +100,13 @@ final class RemoteTTS: NSObject {
 
     // MARK: - 文本切句
 
-    /// 按中文标点切句，每句控制在合理长度（服务端单次上限 1200 字）
-    static func splitSentences(_ text: String, maxLength: Int = 120) -> [String] {
+    /// 按中文标点切句。目标长度 30~80 字，兼顾合成速度与语调连贯。
+    static func splitSentences(_ text: String, maxLength: Int = 80) -> [String] {
         var result: [String] = []
         var buffer = ""
 
-        let terminators: Set<Character> = ["。", "！", "？", "…", "\n", "；", "!", "?", ";"]
-        let softBreaks: Set<Character> = ["，", "、", ","]
+        let hard: Set<Character> = ["。", "！", "？", "…", "\n", "!", "?", "\r"]
+        let soft: Set<Character> = ["；", "，", "、", ";", ","]
 
         func flush() {
             let trimmed = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -96,23 +114,24 @@ final class RemoteTTS: NSObject {
             buffer = ""
         }
 
+        func splitAtSoft() -> Bool {
+            // 从尾部往前找软断点
+            guard let idx = buffer.lastIndex(where: { soft.contains($0) }) else { return false }
+            let head = String(buffer[buffer.startIndex...idx])
+            let tail = String(buffer[buffer.index(after: idx)...])
+            buffer = head
+            flush()
+            buffer = tail
+            return true
+        }
+
         for ch in text {
             buffer.append(ch)
-            if terminators.contains(ch) && buffer.count >= 8 {
+            if hard.contains(ch), buffer.count >= 6 {
+                // 连续标点（如「……」「。」「」」）合并到同一句
                 flush()
             } else if buffer.count >= maxLength {
-                // 超长：找最后一个软断点
-                if let idx = buffer.lastIndex(where: { softBreaks.contains($0) }),
-                   buffer.distance(from: buffer.startIndex, to: idx) > maxLength / 2 {
-                    let cut = buffer.index(after: idx)
-                    let head = String(buffer[buffer.startIndex..<cut])
-                    let tail = String(buffer[cut...])
-                    buffer = head
-                    flush()
-                    buffer = tail
-                } else {
-                    flush()
-                }
+                if !splitAtSoft() { flush() }
             }
         }
         flush()
@@ -130,92 +149,108 @@ final class RemoteTTS: NSObject {
         sentences = RemoteTTS.splitSentences(text)
         guard !sentences.isEmpty else { return false }
 
-        cacheVoice = voiceID
-        cacheSpeed = speed
-        cache.removeAll()
-        inflight.removeAll()
+        sessionVoice = voiceID
+        sessionSpeed = speed
         currentIndex = 0
         self.onFinished = onFinished
+        consecutiveFailures = 0
 
-        // 先探测服务器，可达才开始
+        AppLog.tts("[TTS] speak start: voice=\(voiceID) speed=\(speed) sentences=\(sentences.count) session=\(mySession)")
+
+        // 先探测服务器
         guard let probeURL = URL(string: "\(baseURL)/health") else { return false }
         var probe = URLRequest(url: probeURL)
-        probe.timeoutInterval = 3.0
+        probe.timeoutInterval = 5.0
         probe.cachePolicy = .reloadIgnoringLocalCacheData
 
-        URLSession.shared.dataTask(with: probe) { [weak self] data, response, _ in
+        let probeStart = Date()
+        URLSession.shared.dataTask(with: probe) { [weak self] data, response, error in
             guard let self = self, self.session == mySession else { return }
-            let ok = (response as? HTTPURLResponse)?.statusCode == 200 && data != nil
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let ok = status == 200 && data != nil
+            let ms = Int(Date().timeIntervalSince(probeStart) * 1000)
+            AppLog.tts("[TTS] speak probe: status=\(status) ms=\(ms) ok=\(ok) err=\(error?.localizedDescription ?? "-")")
             DispatchQueue.main.async {
                 guard self.session == mySession else { return }
                 self.serverReachable = ok
                 self.lastProbeAt = Date()
                 if !ok {
+                    AppLog.tts("[TTS] probe failed → fallback")
                     self.onFallback?()
                     return
                 }
-                // 预取前 N 句，命中后立即播放第 0 句
                 self.prefetchWindow(from: 0)
-                self.awaitAndPlay(index: 0)
+                self.requestAndPlay(index: 0, mySession: mySession)
             }
         }.resume()
         return true
     }
 
-    /// 追加额外文本到队列尾部（用于预取下一章开头，不改变当前播放位置）
-    func prefetchExtra(text: String) {
-        guard !text.isEmpty, !sentences.isEmpty else { return }
-        let extra = RemoteTTS.splitSentences(text)
-        guard !extra.isEmpty else { return }
-        let base = sentences.count
-        sentences.append(contentsOf: extra)
-        // 只预取新增的这几句
-        for i in base..<sentences.count {
-            if cache[i] == nil && !inflight.contains(i) {
-                requestAudio(at: i)
-            }
-        }
-    }
-
-    /// 预取 [index, index + depth) 区间内尚未缓存的句子
+    /// 预取 [index, index+prefetchDepth) 区间
     private func prefetchWindow(from index: Int) {
+        guard index >= 0 else { return }
         let end = min(index + prefetchDepth, sentences.count)
         guard index < end else { return }
-        for i in index..<end {
-            if cache[i] != nil || inflight.contains(i) { continue }
+        for i in index..<end where cache[i] == nil && !inflight.contains(i) {
             requestAudio(at: i)
         }
     }
 
     /// 请求某句音频
     private func requestAudio(at index: Int) {
-        guard index >= 0, index < sentences.count else { return }
-        guard let url = makeURL(text: sentences[index]) else { return }
-        inflight.insert(index)
+        guard index >= 0, index < sentences.count, session > 0 else { return }
         let mySession = session
+        guard let url = makeURL(text: sentences[index], voice: sessionVoice, speed: sessionSpeed) else { return }
 
+        inflight.insert(index)
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = requestTimeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
+        let started = Date()
         URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            guard let self = self, self.session == mySession else { return }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard let self = self else { return }
+            // 回包到达时先校验会话，避免旧请求污染新会话
+            guard self.session == mySession else { return }
+
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            let good = error == nil && status == 200 && (data?.count ?? 0) > 500
+
             self.audioQueue.async {
-                self.inflight.remove(index)
                 guard self.session == mySession else { return }
-                if error == nil, status == 200, let data = data, data.count > 1000 {
+                self.inflight.remove(index)
+
+                if good, let data = data {
+                    AppLog.tts("[TTS] audio[\(index)] ok \(data.count)B \(ms)ms")
                     self.cache[index] = data
+                    self.consecutiveFailures = 0
                     DispatchQueue.main.async {
-                        self.markReachable()
+                        guard self.session == mySession else { return }
                         self.playIfReady(index: index)
                     }
                 } else {
-                    DispatchQueue.main.async {
-                        self.markUnreachable()
-                        // 只有正在等的这句失败才降级
-                        if index == self.currentIndex {
-                            self.onFallback?()
+                    let tries = (self.retryCount[index] ?? 0) + 1
+                    self.retryCount[index] = tries
+                    AppLog.tts("[TTS] audio[\(index)] FAIL status=\(status) tries=\(tries) err=\(error?.localizedDescription ?? "-")")
+
+                    if tries <= self.maxRetries {
+                        // 指数退避后重试同一句
+                        let delay = Double(tries) * 0.8
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                            guard self.session == mySession else { return }
+                            self.requestAudio(at: index)
+                        }
+                    } else {
+                        DispatchQueue.main.async {
+                            guard self.session == mySession else { return }
+                            self.consecutiveFailures += 1
+                            // 只有正在等的那句彻底失败才降级
+                            if index == self.currentIndex {
+                                AppLog.tts("[TTS] giving up on current sentence → fallback")
+                                self.markUnreachable()
+                                self.onFallback?()
+                            }
                         }
                     }
                 }
@@ -223,14 +258,20 @@ final class RemoteTTS: NSObject {
         }.resume()
     }
 
-    private func markReachable() {
-        if serverReachable != true {
-            serverReachable = true
-            lastProbeAt = Date()
+    /// 请求并尝试播放某句（若已在缓存则直接播）
+    private func requestAndPlay(index: Int, mySession: Int) {
+        guard session == mySession, index < sentences.count else { return }
+        currentIndex = index
+        prefetchWindow(from: index)
+        if cache[index] != nil {
+            playIfReady(index: index)
+        } else if !inflight.contains(index) {
+            requestAudio(at: index)
         }
+        // 若在请求中，等回调 playIfReady
     }
 
-    /// 若音频就绪且轮到它播放，则播放
+    /// 若音频就绪且轮到它，则播放
     private func playIfReady(index: Int) {
         guard index == currentIndex,
               let data = cache[index],
@@ -243,45 +284,32 @@ final class RemoteTTS: NSObject {
             p.prepareToPlay()
             player = p
             isPlaying = true
+            isPaused = false
             p.play()
+            AppLog.tts("[TTS] play[\(index)]/\(sentences.count)")
             onSentenceIndex?(index, sentences.count)
             // 边播边预取后续
             prefetchWindow(from: index + 1)
         } catch {
+            AppLog.tts("[TTS] AVAudioPlayer init failed: \(error.localizedDescription)")
             markUnreachable()
             onFallback?()
         }
     }
 
-    /// 等待某句就绪；若还没好就等回调
-    private func awaitAndPlay(index: Int) {
-        guard index < sentences.count else {
-            finishAll()
-            return
-        }
-        currentIndex = index
-        prefetchWindow(from: index)
-        if cache[index] != nil {
-            playIfReady(index: index)
-        } else {
-            // 还在请求中；若既无缓存也无 inflight（异常），重新请求
-            if !inflight.contains(index) {
-                requestAudio(at: index)
-            }
-        }
-    }
-
     private func finishAll() {
+        guard isPlaying || currentIndex < sentences.count else { return }
         isPlaying = false
+        AppLog.tts("[TTS] finished all sentences")
         onFinished?()
     }
 
-    private func makeURL(text: String) -> URL? {
+    private func makeURL(text: String, voice: String, speed: Float) -> URL? {
         var components = URLComponents(string: "\(baseURL)/tts")
         components?.queryItems = [
             URLQueryItem(name: "text", value: String(text.prefix(1200))),
-            URLQueryItem(name: "voice", value: cacheVoice),
-            URLQueryItem(name: "speed", value: String(format: "%.2f", cacheSpeed))
+            URLQueryItem(name: "voice", value: voice),
+            URLQueryItem(name: "speed", value: String(format: "%.2f", speed))
         ]
         return components?.url
     }
@@ -292,22 +320,27 @@ final class RemoteTTS: NSObject {
         audioQueue.async { [weak self] in
             self?.player?.pause()
             self?.isPlaying = false
+            self?.isPaused = true
         }
     }
 
     func resume() {
         audioQueue.async { [weak self] in
-            self?.player?.play()
-            self?.isPlaying = true
+            guard let self = self, let p = self.player else { return }
+            p.play()
+            self.isPlaying = true
+            self.isPaused = false
         }
     }
 
     func stop() {
         session += 1
         isPlaying = false
+        isPaused = false
         sentences = []
         cache.removeAll()
         inflight.removeAll()
+        retryCount.removeAll()
         currentIndex = 0
         audioQueue.async { [weak self] in
             self?.player?.stop()
@@ -322,11 +355,12 @@ extension RemoteTTS: AVAudioPlayerDelegate {
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         isPlaying = false
+        let mySession = session
         let next = currentIndex + 1
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, self.session == mySession else { return }
             if next < self.sentences.count {
-                self.awaitAndPlay(index: next)
+                self.requestAndPlay(index: next, mySession: mySession)
             } else {
                 self.finishAll()
             }
@@ -334,6 +368,7 @@ extension RemoteTTS: AVAudioPlayerDelegate {
     }
 
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        AppLog.tts("[TTS] decode error: \(error?.localizedDescription ?? "-")")
         isPlaying = false
         DispatchQueue.main.async { [weak self] in
             self?.onFallback?()

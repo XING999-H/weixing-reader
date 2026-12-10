@@ -7,12 +7,15 @@ import UIKit
 final class TTSSettingsPanel: UIViewController {
 
     var onChanged: ((ReaderSettings) -> Void)?
+    /// 当前听书控制器（用于读取音源状态）
+    var tts: TTSPlayer?
 
     private var settings: ReaderSettings
     private let sheet = UIView()
     private let titleLabel = UILabel.make(text: "听书设置", font: Fonts.semibold(17), color: Theme.textPrimary)
     private let closeButton = UIButton(type: .system)
 
+    private let engineLabel = UILabel.make(font: Fonts.regular(12), color: Theme.textTertiary, alignment: .right)
     private let rateTitle = UILabel.make(text: "语速", font: Fonts.regular(14), color: Theme.textSecondary)
     private let rateValueLabel = UILabel.make(font: Fonts.medium(14), color: Theme.green, alignment: .right)
     private let rateSlider = UISlider()
@@ -65,8 +68,14 @@ final class TTSSettingsPanel: UIViewController {
         voiceStack.spacing = 10
         buildVoiceButtons()
 
-        sheet.addSubviews(titleLabel, closeButton, rateTitle, rateValueLabel, rateSlider, voiceTitle, voiceStack)
+        sheet.addSubviews(titleLabel, closeButton, engineLabel, rateTitle, rateValueLabel, rateSlider, voiceTitle, voiceStack)
         updateRateLabel()
+        refreshEngineLabel()
+        // 引擎变化时实时更新
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refreshEngineLabel),
+            name: NSNotification.Name("WeixingTTSEngineChanged"), object: nil
+        )
     }
 
     // MARK: - 音色
@@ -128,7 +137,8 @@ final class TTSSettingsPanel: UIViewController {
         let sheetHeight = 158 + voiceAreaHeight + safeBottom + 20
         sheet.frame = CGRect(x: 0, y: view.bounds.height - sheetHeight, width: width, height: sheetHeight)
 
-        titleLabel.frame = CGRect(x: 20, y: 18, width: width - 80, height: 24)
+        titleLabel.frame = CGRect(x: 20, y: 18, width: width - 160, height: 24)
+        engineLabel.frame = CGRect(x: width - 200, y: 20, width: 145, height: 20)
         closeButton.frame = CGRect(x: width - 48, y: 12, width: 36, height: 36)
 
         rateTitle.frame = CGRect(x: 20, y: 60, width: 60, height: 20)
@@ -140,6 +150,24 @@ final class TTSSettingsPanel: UIViewController {
     }
 
     // MARK: - 动作
+
+    @objc private func refreshEngineLabel() {
+        guard let tts = tts else {
+            engineLabel.text = ""
+            return
+        }
+        switch tts.currentEngine {
+        case .remote:
+            engineLabel.text = "在线语音"
+            engineLabel.textColor = Theme.green
+        case .local:
+            engineLabel.text = "离线模型"
+            engineLabel.textColor = UIColor(hex: 0xE6A23C)
+        case .system:
+            engineLabel.text = "⚠️ 系统语音"
+            engineLabel.textColor = UIColor(hex: 0xF56C6C)
+        }
+    }
 
     private func updateRateLabel() {
         rateValueLabel.text = Self.formatRate(settings.speechRate)

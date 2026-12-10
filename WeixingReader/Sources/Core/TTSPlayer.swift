@@ -32,6 +32,30 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     /// 兼容旧属性名
     var usingSystemVoice: Bool { currentEngine == .system }
 
+    /// 引擎变化回调（UI 可据此显示当前音源）
+    var onEngineChanged: ((Engine) -> Void)?
+
+    /// 当前引擎的可读名称
+    var engineDescription: String {
+        switch currentEngine {
+        case .remote: return "在线语音"
+        case .local: return "离线模型"
+        case .system: return "系统语音"
+        }
+    }
+
+    private func setEngine(_ engine: Engine) {
+        let changed = (currentEngine != engine)
+        currentEngine = engine
+        if changed {
+            AppLog.tts("[TTS] engine -> \(engineDescription)")
+            onEngineChanged?(engine)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: NSNotification.Name("WeixingTTSEngineChanged"), object: nil)
+            }
+        }
+    }
+
     private var localPlaying = false
     private var currentVoiceID: String = ""
     private var currentRate: Float = 1.0
@@ -46,22 +70,10 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
             guard let self = self, self.currentEngine == .remote else { return }
             self.fallbackToLocalOrSystem()
         }
-        // 预取深度（首句之后基本无缝）
-        RemoteTTS.shared.prefetchDepth = 3
-    }
-
-    /// 预取下一章开头，减少翻章时的等待
-    func prefetchNextChapter(_ text: String) {
-        guard currentEngine == .remote, !text.isEmpty else { return }
-        // 只预取前几句，避免浪费流量
-        let head = TTSPlayer.headSentences(text, maxCount: 2)
-        RemoteTTS.shared.prefetchExtra(text: head)
-    }
-
-    /// 取文本前 n 句
-    static func headSentences(_ text: String, maxCount: Int) -> String {
-        let parts = RemoteTTS.splitSentences(text)
-        return parts.prefix(maxCount).joined()
+        // 预取深度：网络不稳时加大，抵消抖动
+        RemoteTTS.shared.prefetchDepth = 5
+        RemoteTTS.shared.requestTimeout = 20
+        RemoteTTS.shared.maxRetries = 2
     }
 
     // MARK: - 音色列表
@@ -163,7 +175,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
             self.onChapterFinished?()
         }
         if started {
-            currentEngine = .remote
+            setEngine(.remote)
             localPlaying = false
             onStateChanged?(true)
         }
@@ -188,7 +200,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
             self.onChapterFinished?()
         }
         if started {
-            currentEngine = .local
+            setEngine(.local)
             localPlaying = true
             onStateChanged?(true)
         }
@@ -197,7 +209,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
     /// 系统语音
     private func startSystem(_ text: String) {
-        currentEngine = .system
+        setEngine(.system)
         localPlaying = false
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = TTSPlayer.systemVoice(for: currentVoiceID)
@@ -211,6 +223,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
     /// 在线失败时降级
     private func fallbackToLocalOrSystem() {
+        AppLog.tts("[TTS] online failed, falling back")
         RemoteTTS.shared.stop()
         let nsText = currentText as NSString
         guard nsText.length > currentOffset else { return }
