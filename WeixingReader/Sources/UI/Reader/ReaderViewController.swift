@@ -766,6 +766,15 @@ final class ReaderViewController: UIViewController {
             view.backgroundColor = currentTheme.background
             pageViewController?.view.backgroundColor = currentTheme.background
             updateBarsContent()
+            // 主题变化必须重建排版：文字颜色写在 attributedText 里，
+            // 仅改背景色不会让正文变色，也会导致下一页用回旧配色。
+            layouts.removeAll()
+            if let offset = preservedOffset, let rebuilt = layout(for: currentLocation.chapterIndex) {
+                currentLocation.pageIndex = rebuilt.pageIndex(containingCharOffset: offset)
+            }
+            let location = currentLocation
+            buildPageViewController(resetTo: location)
+            updateBarsContent()
         }
 
         if layoutChanged {

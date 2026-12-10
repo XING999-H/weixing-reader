@@ -353,17 +353,14 @@ final class ReaderFontPanel: UIView {
     private let bottomBar = UIView()
     private var toolButtons: [UIButton] = []
 
-    /// 背景纹样（微信读书「背景」行的几种纹理，这里用颜色近似）
-    private static let backgroundSwatches: [(String, UInt32)] = [
-        ("纯色", 0xFFFFFF),
-        ("浅纸", 0xF7F7F4),
-        ("米纹", 0xF6F2E9),
-        ("暖沙", 0xF3E9DC),
-        ("天青", 0xDCE6EF)
+    /// 背景选项：直接映射到 Theme.readerThemes 的索引，点击后真正切换阅读背景
+    /// （第一项对应当前"颜色"选中的主题，其余依次为黄/绿/黑）
+    private static let backgroundOptions: [(String, Int)] = [
+        ("白色", 0),
+        ("黄色", 1),
+        ("绿色", 2),
+        ("黑色", 3)
     ]
-
-    private var selectedBackgroundIndex = 0
-
     init(settings: ReaderSettings) {
         self.settings = settings
         super.init(frame: .zero)
@@ -407,14 +404,18 @@ final class ReaderFontPanel: UIView {
             colorButtons.append(button)
         }
 
-        // 背景按钮
-        for (index, swatch) in Self.backgroundSwatches.enumerated() {
+        // 背景按钮（复用主题色，点击即切换阅读背景）
+        for option in Self.backgroundOptions {
             let button = UIButton(type: .system)
-            button.tag = index
-            button.backgroundColor = UIColor(hex: swatch.1)
+            button.tag = option.1
+            let themeOption = Theme.readerTheme(at: option.1)
+            button.backgroundColor = themeOption.background
             button.layer.cornerRadius = 18
             button.layer.borderWidth = 1
             button.layer.borderColor = UIColor(hex: 0xE6E6E8).cgColor
+            button.setTitle(option.1 == 3 ? "☾" : "", for: .normal)
+            button.setTitleColor(.white, for: .normal)
+            button.titleLabel?.font = UIFont.systemFont(ofSize: 16)
             button.addTarget(self, action: #selector(handleBackgroundTap(_:)), for: .touchUpInside)
             bgButtons.append(button)
         }
@@ -493,8 +494,8 @@ final class ReaderFontPanel: UIView {
             button.layer.borderWidth = selected ? 2 : 1
             button.backgroundColor = themeOption.background
         }
-        for (index, button) in bgButtons.enumerated() {
-            let selected = index == selectedBackgroundIndex
+        for button in bgButtons {
+            let selected = button.tag == settings.themeIndex
             button.layer.borderColor = (selected ? Theme.green : UIColor(hex: 0xE6E6E8)).cgColor
             button.layer.borderWidth = selected ? 2 : 1
         }
@@ -578,8 +579,9 @@ final class ReaderFontPanel: UIView {
     }
 
     @objc private func handleBackgroundTap(_ sender: UIButton) {
-        selectedBackgroundIndex = sender.tag
-        refreshSelection()
+        // 直接切换主题（tag 即主题索引）
+        settings.themeIndex = sender.tag
+        notifyChange()
     }
 
     @objc private func handleSizeMinus() {
