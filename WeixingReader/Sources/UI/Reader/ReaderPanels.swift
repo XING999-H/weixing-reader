@@ -1,5 +1,13 @@
 import UIKit
 
+// MARK: - 划词动作
+
+enum ReaderSelectionAction {
+    case highlight
+    case note
+    case copyText
+}
+
 // MARK: - 划词菜单
 
 final class ReaderSelectionMenu: UIView {
@@ -20,8 +28,7 @@ final class ReaderSelectionMenu: UIView {
         let actions: [(String, String, ReaderSelectionAction)] = [
             ("highlighter", "划线", .highlight),
             ("text.bubble", "想法", .note),
-            ("doc.on.doc", "复制", .copy),
-            ("square.and.arrow.up", "分享", .share)
+            ("doc.on.doc", "复制", .copyText)
         ]
         for item in actions {
             let b = UIButton(type: .system)
@@ -46,7 +53,7 @@ final class ReaderSelectionMenu: UIView {
     }
 
     @objc private func handleTap(_ sender: UIButton) {
-        let all: [ReaderSelectionAction] = [.highlight, .note, .copy, .share]
+        let all: [ReaderSelectionAction] = [.highlight, .note, .copyText]
         guard sender.tag < all.count else { return }
         onAction?(all[sender.tag])
     }
