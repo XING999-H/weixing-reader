@@ -809,19 +809,53 @@ final class ReaderViewController: UIViewController {
 
 
     @objc private func handleMoreTap() {
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "书籍详情", style: .default) { [weak self] _ in
+            self?.dismissOverlays()
+            self?.showToast("书籍详情")
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+        }
+        present(sheet, animated: true)
+    }
+
+
+    // MARK: - 翻页方式
+    // MARK: - 字体/排版
+
+    @objc private func handleFontTap() {
+        let panel = ReaderFontPanel()
+        panel.configure(settings: settings)
+        panel.onSettingsChanged = { [weak self] newSettings in
+            self?.apply(settings: newSettings)
+        }
+        presentBottomPanel(panel, activeToolIndex: 4)
+        fontPanel = panel
+    }
+
+
+    /// 切换翻页方式（仿真翻页 / 左右平移）
+    @objc private func handleTurnModeTap() {
+        settings.pageTurnMode = (settings.pageTurnMode == .curl) ? .slide : .curl
+        LibraryStore.shared.updateSettings { $0.pageTurnMode = self.settings.pageTurnMode }
+        buildPageViewController(resetTo: currentLocation)
+        showToast(settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移")
+    }
+
     // MARK: - 自动阅读
 
     private var autoReadTimer: Timer?
     private var autoReadInterval: TimeInterval = 8
 
-    /// 自动阅读：按固定间隔自动翻页
     @objc private func handleAutoReadTap() {
         if autoReadTimer != nil {
             stopAutoRead()
             showToast("已停止自动阅读")
             return
         }
-        // 让用户选择间隔
         let sheet = UIAlertController(title: "自动阅读", message: "选择每页停留时间", preferredStyle: .actionSheet)
         let options: [(String, TimeInterval)] = [("5 秒", 5), ("8 秒", 8), ("12 秒", 12), ("20 秒", 20)]
         for (title, interval) in options {
@@ -831,8 +865,8 @@ final class ReaderViewController: UIViewController {
         }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let pop = sheet.popoverPresentationController {
-            pop.sourceView = bottomBar.subviews.last
-            pop.sourceRect = bottomBar.subviews.last?.bounds ?? .zero
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
         }
         present(sheet, animated: true)
     }
@@ -864,7 +898,6 @@ final class ReaderViewController: UIViewController {
             updateBarsContent()
             saveProgress()
         } else {
-            // 本章读完，进入下一章
             let nextChapter = currentLocation.chapterIndex + 1
             if nextChapter < chapters.count {
                 jumpToChapter(nextChapter, pageIndex: 0, continueTTS: false)
@@ -874,38 +907,6 @@ final class ReaderViewController: UIViewController {
             }
         }
     }
-
-    /// 切换翻页方式（仿真翻页 / 左右平移）
-    @objc private func handleTurnModeTap() {
-        settings.pageTurnMode = (settings.pageTurnMode == .curl) ? .slide : .curl
-        LibraryStore.shared.updateSettings { $0.pageTurnMode = self.settings.pageTurnMode }
-        buildPageViewController(resetTo: currentLocation)
-        showToast(settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移")
-    }
-
-    @objc private func handleFontTap() {
-        let panel = ReaderFontPanel()
-        panel.configure(settings: settings)
-        panel.onSettingsChanged = { [weak self] newSettings in
-            self?.apply(settings: newSettings)
-        }
-        presentBottomPanel(panel, activeToolIndex: 4)
-        fontPanel = panel
-    }
-
-    @objc private func handleMoreTap() {
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "书籍详情", style: .default) { [weak self] _ in
-            self?.handleBack()
-        })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            pop.sourceView = view
-            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
-        }
-        present(sheet, animated: true)
-    }
-
 
     private func apply(settings newSettings: ReaderSettings) {
         let preservedOffset = currentCharOffset()
@@ -1330,7 +1331,6 @@ extension ReaderViewController: UIPageViewControllerDataSource, UIPageViewContro
                             spineLocationFor orientation: UIInterfaceOrientation) -> UIPageViewController.SpineLocation {
         return .min
     }
-}
 }
 
 /// 底部工具栏按钮
