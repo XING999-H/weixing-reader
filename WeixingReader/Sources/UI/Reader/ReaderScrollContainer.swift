@@ -2,10 +2,10 @@ import UIKit
 
 /// 上下滚动阅读容器
 ///
-/// 微信读书「上下滚动」模式：
-/// - **整本书连续渲染**，章节之间无缝衔接，可一路滚到底
-/// - 每章一个 pageView，纵向堆叠
-/// - 支持跳转到任意章节
+/// 微信读书式「上下滚动」：
+/// - 整本书连续滚动，但**只保留视口附近章节的视图**
+/// - 滚动时动态加载新章节、卸载远离视口的章节
+/// - 内存占用与章节数无关，只与视口大小有关
 final class ReaderScrollContainer: UIView {
 
     /// 滚动位置变化（章节索引, 章内字符偏移）
@@ -14,31 +14,39 @@ final class ReaderScrollContainer: UIView {
     var onTap: ((CGPoint) -> Void)?
     /// 长按
     var onLongPress: ((CGPoint, NSRange) -> Void)?
-    /// 需要为某章构建布局（懒加载）
+    /// 需要某章布局（返回 nil 表示暂无）
     var layoutProvider: ((Int) -> ReaderChapterLayout?)?
+    /// 章节数量
+    var chapterCountProvider: (() -> Int)?
+    /// 获取某章纯文本长度（用于不建布局就估算高度）
+    var chapterLengthProvider: ((Int) -> Int)?
+    /// 每行容纳的字符数（根据字号和宽度算）
+    private var charsPerLine: CGFloat = 20
 
     let scrollView = UIScrollView()
 
-    /// 每章一个 pageView
-    private var chapterViews: [Int: ReaderPageView] = [:]
-    /// 每章的纵向起始偏移
-    private var chapterOffsets: [Int: CGFloat] = [:]
-    /// 每章高度
+    /// 每章内容高度（只缓存数字，不持有视图/布局）
     private var chapterHeights: [Int: CGFloat] = [:]
+    /// 每章纵向偏移
+    private var chapterOffsets: [Int: CGFloat] = [:]
+    /// 当前挂载的章节视图（只保留邻近几章）
+    private var mountedViews: [Int: ReaderPageView] = [:]
 
-    private var chapterCount: Int = 0
+    private var totalChapterCount: Int = 0
     private var currentChapter: Int = 0
 
     private var theme: ReaderTheme = Theme.readerTheme(at: 0)
     private var settings: ReaderSettings = ReaderSettings()
     private var bookTitle: String = ""
     private var bookID: String = ""
-    private var speakingRange: NSRange?
-    /// 每章高亮
-    private var chapterHighlights: [Int: [Highlight]] = [:]
+
+    /// 视口上下各预加载多少屏
+    private let prefetchScreens: CGFloat = 1.5
+    /// 视口上下各保留多少屏（超出则卸载）
+    private let retainedScreens: CGFloat = 3.0
 
     private var lastBuiltSize: CGSize = .zero
-    private var isBuilding = false
+    private var isLayingOut = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -56,6 +64,8 @@ final class ReaderScrollContainer: UIView {
         scrollView.showsVerticalScrollIndicator = true
         scrollView.alwaysBounceVertical = true
         scrollView.delegate = self
+        // 关闭自动 contentSize 调整，我们自己控制
+        scrollView.contentInsetAdjustmentBehavior = .never
         addSubview(scrollView)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
@@ -72,7 +82,9 @@ final class ReaderScrollContainer: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         scrollView.frame = bounds
-        rebuildIfNeeded()
+        if scrollView.bounds.size != lastBuiltSize {
+            relayoutAll()
+        }
     }
 
     // MARK: - 配置
@@ -84,7 +96,7 @@ final class ReaderScrollContainer: UIView {
                    settings: ReaderSettings,
                    bookTitle: String,
                    bookID: String) {
-        self.chapterCount = chapterCount
+        self.totalChapterCount = chapterCount
         self.currentChapter = startChapter
         self.theme = theme
         self.settings = settings
@@ -99,162 +111,260 @@ final class ReaderScrollContainer: UIView {
     private var startChapter: Int = 0
     private var startPage: Int = 0
 
-    /// 更新单章高亮
     func setHighlights(_ highlights: [Highlight], for chapter: Int) {
-        chapterHighlights[chapter] = highlights
-        chapterViews[chapter]?.chapterHighlights = highlights
+        mountedViews[chapter]?.chapterHighlights = highlights
     }
 
-    // MARK: - 内容构建
+    // MARK: - 布局测量（只算高度，不建视图）
 
-    private func rebuildIfNeeded() {
-        guard bounds.width > 0, chapterCount > 0, !isBuilding else { return }
-        if lastBuiltSize == bounds.size && !chapterViews.isEmpty { return }
-        lastBuiltSize = bounds.size
-        isBuilding = true
-        defer { isBuilding = false }
+    /// 测量单章高度：优先取布局，取不到就按字符数估算
+    private func measureChapter(_ ch: Int) -> CGFloat {
+        if let h = chapterHeights[ch] { return h }
+        // 优先用字符数估算（不构建 CoreText 布局，极快）
+        if let len = chapterLengthProvider?(ch), len > 0 {
+            let h = estimateHeight(charCount: len)
+            chapterHeights[ch] = h
+            return h
+        }
+        // 退回按一屏估
+        chapterHeights[ch] = bounds.height
+        return bounds.height
+    }
 
-        chapterViews.values.forEach { $0.removeFromSuperview() }
-        chapterViews.removeAll()
+    /// 按字符数估算章节高度
+    private func estimateHeight(charCount: Int) -> CGFloat {
+        let insets = UIEdgeInsets(top: 72, left: 22, bottom: 60, right: 22)
+        let lineH = settings.fontSize * 1.6
+        let usableW = max(1, bounds.width - insets.left - insets.right)
+        let perLine = max(1, CGFloat(charsPerLine))
+        let lines = CGFloat(charCount) / perLine
+        let paragraphGap = lines * settings.paragraphSpacing * 0.3
+        return chapterTitleHeight + insets.top + lines * lineH + paragraphGap + insets.bottom
+    }
+
+    private func heightForLayout(_ layout: ReaderChapterLayout) -> CGFloat {
+        guard !layout.lineTops.isEmpty else { return bounds.height }
+        let insets = layout.metrics.insets
+        let firstTop = layout.lineTops[0]
+        let lastIndex = layout.lineTops.count - 1
+        let lastTop = layout.lineTops[lastIndex]
+        let lastLineH = layout.ascents[lastIndex] + layout.descents[lastIndex] + layout.leadings[lastIndex]
+        let textHeight = max(1, firstTop - lastTop) + lastLineH
+        return chapterTitleHeight + insets.top + textHeight + insets.bottom
+    }
+
+    private var chapterTitleHeight: CGFloat { 46 }
+
+    /// 重建全部偏移表（只测高度，非常轻量）
+    private func relayoutAll() {
+        guard bounds.width > 0, totalChapterCount > 0, !isLayingOut else { return }
+        isLayingOut = true
+        defer { isLayingOut = false }
+        lastBuiltSize = scrollView.bounds.size
+        // 按字号和宽度算每行字符数（中文等宽）
+        let usableW = max(1, bounds.width - 22 - 22)
+        charsPerLine = max(8, floor(usableW / max(1, settings.fontSize)))
+
+        // 卸载所有视图，避免旧布局残留
+        unmountAll()
+
         chapterOffsets.removeAll()
-        chapterHeights.removeAll()
-
         var offset: CGFloat = 0
-        for ch in 0..<chapterCount {
-            guard let layout = layoutProvider?(ch), !layout.lineTops.isEmpty else { continue }
-
-            let insets = layout.metrics.insets
-            let firstTop = layout.lineTops[0]
-            let lastIndex = layout.lineTops.count - 1
-            let lastTop = layout.lineTops[lastIndex]
-            let lastLineH = layout.ascents[lastIndex] + layout.descents[lastIndex] + layout.leadings[lastIndex]
-            let textHeight = max(1, firstTop - lastTop) + lastLineH
-            // 章节标题占位 + 正文 + 底部间距
-            let headerH: CGFloat = 46
-            let totalH = headerH + insets.top + textHeight + insets.bottom
-
-            let pv = ReaderPageView(frame: CGRect(x: 0, y: offset, width: bounds.width, height: totalH))
-            pv.layout = layout
-            pv.pageIndex = 0
-            pv.theme = theme
-            pv.settings = settings
-            pv.bookTitle = bookTitle
-            pv.chapterHighlights = chapterHighlights[ch] ?? []
-            pv.speakingRange = (ch == currentChapter) ? speakingRange : nil
-            pv.hideHeader = false      // 每章顶部显示章节名
-            pv.hideFooter = false
-            pv.wholeChapterMode = true
-            pv.showChapterTitle = true  // 显示章节名
-            scrollView.addSubview(pv)
-
-            chapterViews[ch] = pv
+        for ch in 0..<totalChapterCount {
             chapterOffsets[ch] = offset
-            chapterHeights[ch] = totalH
-            offset += totalH
+            offset += measureChapter(ch)
         }
-        scrollView.contentSize = CGSize(width: bounds.width, height: max(offset, bounds.height))
+        chapterContentHeight = max(offset, bounds.height)
+        scrollView.contentSize = CGSize(width: bounds.width, height: chapterContentHeight)
 
-        // 滚动到起始位置
-        DispatchQueue.main.async { [weak self] in
-            self?.scrollToChapter(self?.startChapter ?? 0, page: self?.startPage ?? 0, animated: false)
+        currentChapter = min(max(0, startChapter), max(0, totalChapterCount - 1))
+        let y = max(0, min((chapterOffsets[currentChapter] ?? 0) + offsetForPage(startPage, chapter: currentChapter),
+                           chapterContentHeight - bounds.height))
+        scrollView.contentOffset = CGPoint(x: 0, y: y)
+        updateMountedViews()
+    }
+
+    private(set) var chapterContentHeight: CGFloat = 0
+
+    /// 章内页偏移
+    private func offsetForPage(_ page: Int, chapter ch: Int) -> CGFloat {
+        guard page > 0, let layout = layoutProvider?(ch),
+              page < layout.pages.count, !layout.lineTops.isEmpty else { return 0 }
+        let insets = layout.metrics.insets
+        let firstTop = layout.lineTops[0]
+        let pageTop = layout.lineTops[layout.pages[page].firstLine]
+        return insets.top + (firstTop - pageTop)
+    }
+
+    // MARK: - 视口与挂载管理
+
+    /// 当前可见的章节范围
+    private func visibleChapterRange() -> ClosedRange<Int> {
+        guard !chapterOffsets.isEmpty else { return 0...0 }
+        let top = scrollView.contentOffset.y
+        let bottom = top + bounds.height
+        var first = 0
+        var last = totalChapterCount - 1
+        for ch in 0..<totalChapterCount {
+            let chTop = chapterOffsets[ch] ?? 0
+            let chBottom = chTop + (chapterHeights[ch] ?? 0)
+            if chBottom > top { first = ch; break }
         }
+        for ch in stride(from: totalChapterCount - 1, through: 0, by: -1) {
+            let chTop = chapterOffsets[ch] ?? 0
+            if chTop < bottom { last = ch; break }
+        }
+        return first...max(first, last)
+    }
+
+    /// 按需挂载 / 卸载
+    private func updateMountedViews() {
+        guard bounds.height > 0 else { return }
+        let range = visibleChapterRange()
+        let preload = Int(ceil(prefetchScreens))
+        let retain = Int(ceil(retainedScreens))
+        let keepRange = max(0, range.lowerBound - retain)...min(totalChapterCount - 1, range.upperBound + retain)
+        let loadRange = max(0, range.lowerBound - preload)...min(totalChapterCount - 1, range.upperBound + preload)
+
+        // 卸载超出保留范围的
+        for (ch, pv) in mountedViews where !keepRange.contains(ch) {
+            pv.removeFromSuperview()
+            mountedViews.removeValue(forKey: ch)
+        }
+        // 挂载需要的
+        for ch in loadRange where mountedViews[ch] == nil {
+            mountChapter(ch)
+        }
+    }
+
+    private func mountChapter(_ ch: Int) {
+        guard ch >= 0, ch < totalChapterCount,
+              let layout = layoutProvider?(ch), !layout.lineTops.isEmpty else { return }
+        // 保持与估算高度一致的框架，避免滚动跳动；内容按整章绘制，超出部分由 scrollView 裁剪
+        let h = chapterHeights[ch] ?? bounds.height
+        let top = chapterOffsets[ch] ?? 0
+        let pv = ReaderPageView(frame: CGRect(x: 0, y: top, width: bounds.width, height: h))
+        pv.layout = layout
+        pv.pageIndex = 0
+        pv.theme = theme
+        pv.settings = settings
+        pv.bookTitle = bookTitle
+        pv.speakingRange = nil
+        pv.hideHeader = false
+        pv.hideFooter = false
+        pv.wholeChapterMode = true
+        pv.showChapterTitle = true
+        scrollView.addSubview(pv)
+        mountedViews[ch] = pv
+    }
+
+    /// 从某章开始重排偏移
+    private func reflowFrom(_ startCh: Int) {
+        guard startCh < totalChapterCount else { return }
+        var offset = chapterOffsets[startCh] ?? 0
+        for ch in startCh..<totalChapterCount {
+            chapterOffsets[ch] = offset
+            offset += chapterHeights[ch] ?? bounds.height
+            mountedViews[ch]?.frame.origin.y = chapterOffsets[ch] ?? 0
+        }
+        chapterContentHeight = max(offset, bounds.height)
+        scrollView.contentSize = CGSize(width: bounds.width, height: chapterContentHeight)
+    }
+
+    private func unmountAll() {
+        for (_, pv) in mountedViews { pv.removeFromSuperview() }
+        mountedViews.removeAll()
     }
 
     // MARK: - 滚动控制
 
-    /// 当前章节
     var currentChapterIndex: Int {
+        guard !chapterOffsets.isEmpty else { return 0 }
         let y = scrollView.contentOffset.y + 80
         var result = 0
-        for ch in 0..<chapterCount {
-            if let off = chapterOffsets[ch], off <= y {
-                result = ch
-            }
+        for ch in 0..<totalChapterCount {
+            if let off = chapterOffsets[ch], off <= y { result = ch }
         }
         return result
     }
 
-    /// 当前章内页索引
     var currentPageInChapter: Int {
         let ch = currentChapterIndex
-        guard let off = chapterOffsets[ch], let layout = chapterViews[ch]?.layout else { return 0 }
-        let relativeY = scrollView.contentOffset.y + 80 - off
+        guard let layout = layoutProvider?(ch), let base = chapterOffsets[ch], !layout.lineTops.isEmpty else { return 0 }
+        let relativeY = scrollView.contentOffset.y + 80 - base
         let insets = layout.metrics.insets
-        let firstTop = layout.lineTops.first ?? 0
+        let firstTop = layout.lineTops[0]
         var page = 0
-        for p in layout.pages {
+        for (idx, p) in layout.pages.enumerated() {
             guard p.firstLine < layout.lineTops.count else { break }
             let pageTop = layout.lineTops[p.firstLine]
-            let pageOffset = 46 + insets.top + (firstTop - pageTop)
-            if pageOffset <= relativeY { page = layout.pages.firstIndex(where: { $0.firstLine == p.firstLine }) ?? 0 }
+            if chapterTitleHeight + insets.top + (firstTop - pageTop) <= relativeY { page = idx }
         }
         return min(max(0, page), max(0, layout.pageCount - 1))
     }
 
-    func scrollToChapter(_ chapter: Int, page: Int, animated: Bool) {
-        let ch = min(max(0, chapter), max(0, chapterCount - 1))
+    func jumpToChapter(_ chapter: Int, page: Int) {
+        let ch = min(max(0, chapter), max(0, totalChapterCount - 1))
+        currentChapter = ch
+        if !chapterOffsets.keys.contains(ch) { relayoutAll() }
         guard let base = chapterOffsets[ch] else { return }
-        var extra: CGFloat = 0
-        if let layout = chapterViews[ch]?.layout, page < layout.pages.count, page > 0, page < layout.lineTops.count {
-            let insets = layout.metrics.insets
-            let firstTop = layout.lineTops.first ?? 0
-            let pageTop = layout.lineTops[layout.pages[page].firstLine]
-            extra = insets.top + (firstTop - pageTop)
-        }
-        let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
-        let y = min(base + extra, maxY)
-        scrollView.setContentOffset(CGPoint(x: 0, y: max(0, y)), animated: animated)
+        let extra = offsetForPage(page, chapter: ch)
+        let maxY = max(0, chapterContentHeight - bounds.height)
+        let y = min(max(0, base + extra), maxY)
+        scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+        updateMountedViews()
     }
 
-    /// 平滑滚动（自动阅读用）
+    func scrollToChapter(_ chapter: Int, page: Int, animated: Bool) {
+        let ch = min(max(0, chapter), max(0, totalChapterCount - 1))
+        guard let base = chapterOffsets[ch] else { return }
+        let extra = offsetForPage(page, chapter: ch)
+        let maxY = max(0, chapterContentHeight - bounds.height)
+        let y = min(max(0, base + extra), maxY)
+        scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
+    }
+
+    /// 平滑滚动（自动阅读用），返回是否到底
     func scrollBy(_ pixels: CGFloat) -> Bool {
-        let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+        let maxY = max(0, chapterContentHeight - bounds.height)
         let newY = min(maxY, scrollView.contentOffset.y + pixels)
         scrollView.setContentOffset(CGPoint(x: 0, y: newY), animated: false)
+        updateMountedViews()
         return newY >= maxY - 1
     }
 
     var isAtBottom: Bool {
-        let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+        let maxY = max(0, chapterContentHeight - bounds.height)
         return scrollView.contentOffset.y >= maxY - 1
     }
 
     func updateTheme(_ theme: ReaderTheme, settings: ReaderSettings) {
         self.theme = theme
         self.settings = settings
-        for (_, pv) in chapterViews {
-            pv.theme = theme
-            pv.settings = settings
-        }
+        // 主题/字号变化：高度全变，需要重新测量
+        chapterHeights.removeAll()
         lastBuiltSize = .zero
-        setNeedsLayout()
+        relayoutAll()
     }
 
     func updateSpeakingRange(_ range: NSRange?, chapter: Int) {
-        speakingRange = range
-        currentChapter = chapter
-        for (ch, pv) in chapterViews {
+        // 只更新挂载中的视图，避免持有全书高亮
+        for (ch, pv) in mountedViews {
             pv.speakingRange = (ch == chapter) ? range : nil
         }
-        // 自动滚动到朗读位置
-        guard let r = range, let layout = chapterViews[chapter]?.layout, let base = chapterOffsets[chapter] else { return }
+        guard let r = range, let layout = layoutProvider?(chapter), let base = chapterOffsets[chapter],
+              !layout.lineTops.isEmpty else { return }
         let insets = layout.metrics.insets
-        let firstTop = layout.lineTops.first ?? 0
+        let firstTop = layout.lineTops[0]
         let page = layout.pageIndex(containingCharOffset: r.location)
         guard page < layout.pages.count else { return }
         let pageTop = layout.lineTops[layout.pages[page].firstLine]
-        let targetY = base + 46 + insets.top + (firstTop - pageTop)
+        let targetY = base + chapterTitleHeight + insets.top + (firstTop - pageTop)
         let visibleTop = scrollView.contentOffset.y
-        let visibleBottom = visibleTop + scrollView.bounds.height
+        let visibleBottom = visibleTop + bounds.height
         if targetY < visibleTop || targetY > visibleBottom - 140 {
             scrollView.setContentOffset(CGPoint(x: 0, y: max(0, targetY - 60)), animated: true)
         }
-    }
-
-    /// 跳到指定章节
-    func jumpToChapter(_ chapter: Int, page: Int) {
-        currentChapter = chapter
-        scrollToChapter(chapter, page: page, animated: false)
     }
 
     // MARK: - 手势
@@ -267,14 +377,14 @@ final class ReaderScrollContainer: UIView {
         guard g.state == .began else { return }
         let point = g.location(in: scrollView)
         let ch = currentChapterIndex
-        guard let pv = chapterViews[ch], let layout = pv.layout, let base = chapterOffsets[ch] else { return }
+        guard let layout = layoutProvider?(ch), let base = chapterOffsets[ch], !layout.lineTops.isEmpty else { return }
         let insets = layout.metrics.insets
-        let firstTop = layout.lineTops.first ?? 0
+        let firstTop = layout.lineTops[0]
         let localY = point.y - base
 
         var hitLine: Int?
         for i in 0..<layout.lineTops.count {
-            let lineY = 46 + insets.top + (firstTop - layout.lineTops[i])
+            let lineY = chapterTitleHeight + insets.top + (firstTop - layout.lineTops[i])
             let lineH = layout.ascents[i] + layout.descents[i] + layout.leadings[i]
             if localY >= lineY && localY <= lineY + lineH {
                 hitLine = i
@@ -291,6 +401,7 @@ final class ReaderScrollContainer: UIView {
 extension ReaderScrollContainer: UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateMountedViews()
         let ch = currentChapterIndex
         currentChapter = ch
         onScroll?(ch, currentPageInChapter)

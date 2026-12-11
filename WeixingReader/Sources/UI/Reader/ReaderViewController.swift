@@ -240,6 +240,11 @@ final class ReaderViewController: UIViewController {
         container.layoutProvider = { [weak self] ch in
             self?.layout(for: ch)
         }
+        // 章节字符数（用于估算高度，不建布局）
+        container.chapterLengthProvider = { [weak self] ch in
+            guard let self = self, ch >= 0, ch < self.chapters.count else { return 0 }
+            return self.chapters[ch].text.count
+        }
         container.configure(chapterCount: chapters.count,
                             startChapter: location.chapterIndex,
                             startPage: location.pageIndex,
