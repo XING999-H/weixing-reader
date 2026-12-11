@@ -222,10 +222,10 @@ final class ReaderPageView: UIView {
     }
     /// 滚屏模式的垂直滚动偏移（像素），正数表示内容向上移动
     var scrollOffset: CGFloat = 0 {
-    /// 是否隐藏页眉页脚（滚动模式下只需在最顶部/最底部显示一次）
-    var hideHeaderFooter: Bool = false {
         didSet { setNeedsDisplay() }
     }
+    /// 是否隐藏页眉页脚（滚动模式下只需在最顶部/最底部显示一次）
+    var hideHeaderFooter: Bool = false {
         didSet { setNeedsDisplay() }
     }
     var bookProgress: Double = 0 {
@@ -375,12 +375,12 @@ final class ReaderPageView: UIView {
             (pageText as NSString).draw(at: CGPoint(x: bounds.width - insets.right - pageSize.width, y: footerY),
                                         withAttributes: footerAttributes)
     
+            // 电量/时间装饰
+            let timeText = ReaderPageView.timeFormatter.string(from: Date())
+            let timeSize = (timeText as NSString).size(withAttributes: footerAttributes)
+            (timeText as NSString).draw(at: CGPoint(x: bounds.width / 2 - timeSize.width / 2, y: footerY),
+                                        withAttributes: footerAttributes)
         }
-        // 电量/时间装饰（阅读器不显示状态栏，用底部小字替代）
-        let timeText = ReaderPageView.timeFormatter.string(from: Date())
-        let timeSize = (timeText as NSString).size(withAttributes: footerAttributes)
-        (timeText as NSString).draw(at: CGPoint(x: bounds.width / 2 - timeSize.width / 2, y: footerY),
-                                    withAttributes: footerAttributes)
     }
 
     private func drawRanges(in layout: ReaderChapterLayout, page: ReaderPageRange, context: CGContext) {
