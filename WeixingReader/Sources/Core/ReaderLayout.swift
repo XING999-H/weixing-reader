@@ -218,10 +218,10 @@ final class ReaderPageView: UIView {
         didSet { setNeedsDisplay() }
     }
     var speakingRange: NSRange? {
-    /// 滚屏模式的垂直滚动偏移（像素），正数表示内容向上移动
-    var scrollOffset: CGFloat = 0 {
         didSet { setNeedsDisplay() }
     }
+    /// 滚屏模式的垂直滚动偏移（像素），正数表示内容向上移动
+    var scrollOffset: CGFloat = 0 {
         didSet { setNeedsDisplay() }
     }
     var bookProgress: Double = 0 {
