@@ -20,6 +20,8 @@ final class ReaderScrollContainer: UIView {
     var chapterCountProvider: (() -> Int)?
     /// 获取某章纯文本长度（用于不建布局就估算高度）
     var chapterLengthProvider: ((Int) -> Int)?
+    /// 校准开始/结束通知（用于临时放开布局缓存限制）
+    var onCalibrationChange: ((Bool) -> Void)?
     /// 每行容纳的字符数（根据字号和宽度算）
     private var charsPerLine: CGFloat = 20
 
@@ -47,6 +49,8 @@ final class ReaderScrollContainer: UIView {
 
     private var lastBuiltSize: CGSize = .zero
     private var isLayingOut = false
+    /// 跳转中：阻断 scrollViewDidScroll 的回写，避免被旧偏移覆盖
+    private var isJumping = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -338,6 +342,8 @@ final class ReaderScrollContainer: UIView {
         // 否则 chapterOffsets 是估算值，跳转会落到错误位置。
         calibrateUpTo(ch)
 
+        isJumping = true
+        defer { isJumping = false }
         currentChapter = ch
         guard let base = chapterOffsets[ch] else { return }
         let extra = offsetForPage(max(0, page), chapter: ch)
@@ -349,6 +355,8 @@ final class ReaderScrollContainer: UIView {
 
     /// 校正 0...target 章的真实高度（构建这些章的布局，随后由 trim 释放）
     private func calibrateUpTo(_ target: Int) {
+        onCalibrationChange?(true)
+        defer { onCalibrationChange?(false) }
         var changed = false
         for ch in 0...min(target, totalChapterCount - 1) {
             guard let layout = layoutProvider?(ch), !layout.lineTops.isEmpty else { continue }
@@ -457,6 +465,7 @@ final class ReaderScrollContainer: UIView {
 extension ReaderScrollContainer: UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isJumping else { return }
         updateMountedViews()
         let ch = currentChapterIndex
         currentChapter = ch

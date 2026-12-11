@@ -363,9 +363,12 @@ final class ReaderPageView: UIView {
         context.fill(bounds)
 
         // 滚动模式：顶部显示章节名
-        if showChapterTitle {
+        // 普通翻页模式：第 0 页在正文顶部显示章节名
+        let showPageChapterTitle = !wholeChapterMode && pageIndex == 0 && !hideHeader
+        if showChapterTitle || showPageChapterTitle {
+            // 章节名用与正文一致的字体，仅加粗、字号略大
             let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+                .font: Fonts.medium(settings.fontSize + 3),
                 .foregroundColor: theme.text
             ]
             let titleRect = CGRect(x: insets.left, y: 24, width: bounds.width - insets.left - insets.right, height: 26)

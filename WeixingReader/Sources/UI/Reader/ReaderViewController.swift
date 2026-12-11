@@ -6,6 +6,8 @@ final class ReaderViewController: UIViewController {
     private let book: Book
     private var chapters: [Chapter] = []
     private var layouts: [Int: ReaderChapterLayout] = [:]
+    /// 校正期间不做缓存修剪（否则每章布局建完就丢，导致测量不准且极慢）
+    private var isCalibrating = false
     private var currentLocation = ReaderPageLocation(chapterIndex: 0, pageIndex: 0)
     private var currentTheme: ReaderTheme
     private var settings: ReaderSettings
@@ -207,6 +209,8 @@ final class ReaderViewController: UIViewController {
     }
 
     private func trimLayoutCache(keeping chapterIndex: Int) {
+        // 校正期间保留全部布局，避免反复重建
+        if isCalibrating { return }
         let keep: Set<Int> = [chapterIndex - 1, chapterIndex, chapterIndex + 1]
         let keysToRemove = layouts.keys.filter { !keep.contains($0) }
         for key in keysToRemove {
@@ -252,6 +256,9 @@ final class ReaderViewController: UIViewController {
                             settings: settings,
                             bookTitle: book.title,
                             bookID: book.id)
+        container.onCalibrationChange = { [weak self] active in
+            self?.isCalibrating = active
+        }
         container.onTap = { [weak self] point in
             self?.handlePageTap(point)
         }
