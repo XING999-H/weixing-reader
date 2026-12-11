@@ -338,9 +338,9 @@ final class ReaderScrollContainer: UIView {
             relayoutAll()
         }
 
-        // 关键：先把目标章节及之前所有章节的真实高度校正过来，
-        // 否则 chapterOffsets 是估算值，跳转会落到错误位置。
-        calibrateUpTo(ch)
+        // 关键：全量校准所有章节的真实高度，
+        // 否则 chapterOffsets 累计误差会让跳转落到错误章节。
+        calibrateAll()
 
         isJumping = true
         defer { isJumping = false }
@@ -354,21 +354,16 @@ final class ReaderScrollContainer: UIView {
     }
 
     /// 校正 0...target 章的真实高度（构建这些章的布局，随后由 trim 释放）
-    private func calibrateUpTo(_ target: Int) {
+    /// 全量校准：把每一章的真实高度都算出来（跳章必须这样做，否则偏移累计误差会让跳转错位）
+    private func calibrateAll() {
+        guard bounds.width > 0, totalChapterCount > 0 else { return }
         onCalibrationChange?(true)
         defer { onCalibrationChange?(false) }
-        var changed = false
-        for ch in 0...min(target, totalChapterCount - 1) {
+        for ch in 0..<totalChapterCount {
             guard let layout = layoutProvider?(ch), !layout.lineTops.isEmpty else { continue }
-            let realH = heightForLayout(layout)
-            let oldH = chapterHeights[ch] ?? 0
-            if abs(oldH - realH) > 0.5 {
-                chapterHeights[ch] = realH
-                changed = true
-            }
+            chapterHeights[ch] = heightForLayout(layout)
         }
-        guard changed else { return }
-        // 重排全部偏移（保持当前滚动位置）
+        // 重排全部偏移
         var offset: CGFloat = 0
         for ch in 0..<totalChapterCount {
             chapterOffsets[ch] = offset

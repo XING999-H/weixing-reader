@@ -176,22 +176,45 @@ final class RemoteTTS: NSObject {
 
         guard let probeURL = URL(string: "\(baseURL)/health") else { return false }
         var probe = URLRequest(url: probeURL)
-        probe.timeoutInterval = 5.0
+        probe.timeoutInterval = 12.0   // 合成较慢时给足时间，避免误判掉线
         probe.cachePolicy = .reloadIgnoringLocalCacheData
 
         let probeStart = Date()
+        // 探测带重试：网络抖动时不要立刻回退到系统机械音
+        probeAttempt = 0
+        runProbe(mySession: mySession, probeStart: probeStart)
+        return true
+    }
+
+    private var probeAttempt = 0
+    private let probeMaxAttempts = 3
+
+    private func runProbe(mySession: Int, probeStart: Date) {
+        probeAttempt += 1
+        guard let probeURL = URL(string: "\(baseURL)/health") else { return }
+        var probe = URLRequest(url: probeURL)
+        probe.timeoutInterval = 12.0
+        probe.cachePolicy = .reloadIgnoringLocalCacheData
         URLSession.shared.dataTask(with: probe) { [weak self] data, response, error in
             guard let self = self, self.session == mySession else { return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
             let ok = status == 200 && data != nil
             let ms = Int(Date().timeIntervalSince(probeStart) * 1000)
-            AppLog.tts("[TTS] speak probe: status=\(status) ms=\(ms) ok=\(ok) err=\(error?.localizedDescription ?? "-")")
+            AppLog.tts("[TTS] probe attempt=\(self.probeAttempt)/\(self.probeMaxAttempts) status=\(status) ms=\(ms) ok=\(ok) err=\(error?.localizedDescription ?? "-")")
+            if !ok && self.probeAttempt < self.probeMaxAttempts {
+                // 重试
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    guard self.session == mySession else { return }
+                    self.runProbe(mySession: mySession, probeStart: Date())
+                }
+                return
+            }
             DispatchQueue.main.async {
                 guard self.session == mySession else { return }
                 self.serverReachable = ok
                 self.lastProbeAt = Date()
                 if !ok {
-                    AppLog.tts("[TTS] probe failed -> fallback")
+                    AppLog.tts("[TTS] probe failed after \(self.probeAttempt) attempts -> fallback")
                     self.onFallback?()
                     return
                 }
@@ -199,7 +222,6 @@ final class RemoteTTS: NSObject {
                 self.requestAndPlay(index: 0, mySession: mySession)
             }
         }.resume()
-        return true
     }
 
     private func prefetchWindow(from index: Int) {
