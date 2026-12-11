@@ -207,7 +207,8 @@ final class ReaderScrollContainer: UIView {
         let insets = layout.metrics.insets
         let firstTop = layout.lineTops[0]
         let pageTop = layout.lineTops[layout.pages[page].firstLine]
-        return insets.top + (firstTop - pageTop)
+        // 加上章节标题高度，与绘制时的 titleOffset 保持一致
+        return chapterTitleHeight + insets.top + (firstTop - pageTop)
     }
 
     // MARK: - 视口与挂载管理
@@ -297,6 +298,8 @@ final class ReaderScrollContainer: UIView {
         chapterContentHeight = max(offset, bounds.height)
         scrollView.contentSize = CGSize(width: bounds.width, height: chapterContentHeight)
 
+        // 跳转中不调整位置（否则会覆盖 jumpToChapter 刚设置的目标位置）
+        if isJumping { return }
         // 若当前章节在重排范围内，保持阅读位置
         if startCh <= curCh {
             let newTop = chapterOffsets[curCh] ?? 0
@@ -366,6 +369,9 @@ final class ReaderScrollContainer: UIView {
         let y = min(max(0, base + extra), maxY)
         scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
         updateMountedViews()
+        // 挂载可能触发 reflow，最后再校正一次，确保精确落在目标位置
+        let finalMaxY = max(0, chapterContentHeight - bounds.height)
+        scrollView.setContentOffset(CGPoint(x: 0, y: min(max(0, y), finalMaxY)), animated: false)
         AppLog.info("[Scroll] jump ch=\(ch) page=\(page) base=\(Int(base)) extra=\(Int(extra)) y=\(Int(y)) maxY=\(Int(maxY)) total=\(Int(chapterContentHeight))")
     }
 

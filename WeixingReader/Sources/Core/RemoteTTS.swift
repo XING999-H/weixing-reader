@@ -16,6 +16,38 @@ final class RemoteTTS: NSObject {
     var baseURL: String = RemoteTTS.defaultBaseURL
 
     var prefetchDepth: Int = 5
+    /// 三批缓冲：当前批（正在播）、预备批、预预备批
+    /// 每批句子数（约 1 章 = 3 批）
+    /// 每批目标字符数（约 1200 字 ≈ 1.8 MB 音频）
+    private let batchCharTarget: Int = 1200
+
+    /// 每个句子属于第几批（按字符数累积）
+    private var sentenceBatch: [Int] = []
+
+    private func buildBatchIndex() -> [Int] {
+        var result: [Int] = []
+        var batch = 0
+        var acc = 0
+        for s in sentenceLengths {
+            if acc > 0 && acc + s > batchCharTarget {
+                batch += 1
+                acc = 0
+            }
+            result.append(batch)
+            acc += s
+        }
+        return result
+    }
+
+    private var batchCount: Int {
+        (sentenceBatch.last ?? 0) + 1
+    }
+    /// 已预取到的最远句子索引（避免重复扫描）
+    private var prefetchedUpTo: Int = -1
+    /// 最大并发合成数（避免一次发出几十个请求）
+    private let maxConcurrentRequests: Int = 6
+    /// 补货定时器：定期检查三批缓冲是否填满
+    private var refillTimer: Timer?
     var requestTimeout: TimeInterval = 20
     var maxRetries: Int = 2
 
@@ -170,6 +202,8 @@ final class RemoteTTS: NSObject {
         sessionVoice = voiceID
         sessionSpeed = speed
         currentIndex = 0
+        sentenceBatch = buildBatchIndex()
+        startRefillTimer()
         self.onFinished = onFinished
 
         AppLog.tts("[TTS] speak voice=\(voiceID) speed=\(speed) sentences=\(sentences.count) session=\(mySession)")
@@ -224,15 +258,54 @@ final class RemoteTTS: NSObject {
         }.resume()
     }
 
+    /// 三批缓冲预取（按字符数动态分批，每批约 1200 字）
+    /// - 批 1（当前）：正在播放的句子所在批，剩余句子立刻补齐
+    /// - 批 2（预备）：下一批，提前全部合成
+    /// - 批 3（预预备）：再下一批，待批 2 就绪过半后开始
+    /// 启动补货定时器（每 2 秒检查一次三批缓冲是否填满）
+    private func startRefillTimer() {
+        refillTimer?.invalidate()
+        refillTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.session > 0, !self.sentences.isEmpty else { return }
+            let idx = self.currentIndex
+            guard idx < self.sentences.count else { return }
+            self.prefetchWindow(from: idx)
+        }
+    }
+
     private func prefetchWindow(from index: Int) {
-        guard index >= 0 else { return }
-        let end = min(index + prefetchDepth, sentences.count)
-        guard index < end else { return }
-        for i in index..<end where cache[i] == nil && !inflight.contains(i) {
+        guard index >= 0, index < sentences.count, !sentenceBatch.isEmpty else { return }
+        let cur = sentenceBatch[min(index, sentenceBatch.count - 1)]
+        prefetchBatch(cur, from: index)
+        prefetchBatch(cur + 1, from: 0)
+        if isBatchMostlyReady(cur + 1) {
+            prefetchBatch(cur + 2, from: 0)
+        }
+    }
+
+    /// 预取指定批次的句子
+    private func prefetchBatch(_ batch: Int, from startOffset: Int) {
+        guard !sentenceBatch.isEmpty else { return }
+        let start = max(0, startOffset)
+        for i in start..<sentenceBatch.count where sentenceBatch[i] == batch {
+            guard cache[i] == nil && !inflight.contains(i) else { continue }
+            if inflight.count >= maxConcurrentRequests { return }
             requestAudio(at: i)
         }
     }
 
+    /// 判断某批是否已就绪过半
+    private func isBatchMostlyReady(_ batch: Int) -> Bool {
+        guard !sentenceBatch.isEmpty else { return true }
+        var total = 0
+        var ready = 0
+        for i in 0..<sentenceBatch.count where sentenceBatch[i] == batch {
+            total += 1
+            if cache[i] != nil || inflight.contains(i) { ready += 1 }
+        }
+        guard total > 0 else { return true }
+        return Double(ready) >= Double(total) * 0.5
+    }
     private func requestAudio(at index: Int) {
         guard index >= 0, index < sentences.count, session > 0 else { return }
         let mySession = session
@@ -365,6 +438,8 @@ final class RemoteTTS: NSObject {
     }
 
     func stop() {
+        refillTimer?.invalidate()
+        refillTimer = nil
         session += 1
         isPlaying = false
         isPaused = false
@@ -374,6 +449,7 @@ final class RemoteTTS: NSObject {
         cache.removeAll()
         inflight.removeAll()
         retryCount.removeAll()
+        sentenceBatch = []
         currentIndex = 0
         audioQueue.async { [weak self] in
             self?.player?.stop()
