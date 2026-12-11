@@ -286,3 +286,23 @@ final class ReaderThinSlider: UIView {
         onValueChanged?(value)
     }
 }
+// MARK: - UIButton 扩展
+
+extension UIButton {
+    /// 图标在上、文字在下（用于工具栏按钮）
+    func centerVertically(padding: CGFloat) {
+        guard let imageView = imageView, let titleLabel = titleLabel else { return }
+        let imageSize = imageView.frame.size
+        let titleSize = titleLabel.bounds.size
+        let totalHeight = imageSize.height + titleSize.height + padding
+        imageEdgeInsets = UIEdgeInsets(top: -(totalHeight - imageSize.height),
+                                       left: 0,
+                                       bottom: 0,
+                                       right: -titleSize.width)
+        titleEdgeInsets = UIEdgeInsets(top: 0,
+                                       left: -imageSize.width,
+                                       bottom: -(totalHeight - titleSize.height),
+                                       right: 0)
+        contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: padding, right: 0)
+    }
+}

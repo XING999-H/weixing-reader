@@ -594,8 +594,6 @@ final class ReaderViewController: UIViewController {
             UIPasteboard.general.string = text
             refreshVisiblePages(clearSelection: true)
             showToast("已复制")
-        case .cancel:
-            refreshVisiblePages(clearSelection: true)
         }
     }
 
@@ -956,7 +954,7 @@ final class ReaderViewController: UIViewController {
             updateBarsContent()
         }
 
-        fontPanel?.update(settings: settings, theme: currentTheme)
+        fontPanel?.configure(settings: settings)
     }
 
     private func currentCharOffset() -> Int? {
