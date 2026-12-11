@@ -96,6 +96,10 @@ final class ReaderScrollContainer: UIView {
 
     private var lastBuiltSize: CGSize = .zero
     private var pageHeight: CGFloat = 0
+    /// 每页在内容中的起始偏移
+    private var pageOffsets: [CGFloat] = []
+    /// 每页的实际高度（按内容紧凑计算）
+    private var pageHeights: [CGFloat] = []
 
     private func rebuildContentIfNeeded() {
         guard let layout = chapterLayout, bounds.width > 0 else { return }
@@ -111,8 +115,10 @@ final class ReaderScrollContainer: UIView {
         let contentH = max(1, containerH - insets.top - insets.bottom)
 
         // 计算每页的实际高度（按行内容紧凑排布，消除页间空白）
-        var pageOffsets: [CGFloat] = []
-        var pageHeights: [CGFloat] = []
+        // 清空并复用类属性
+        pageOffsets.removeAll()
+        pageHeights.removeAll()
+        // 清空并复用类属性
         var offset: CGFloat = 0
 
         for i in 0..<layout.pageCount {
@@ -159,8 +165,6 @@ final class ReaderScrollContainer: UIView {
             contentView.addSubview(pv)
             pageViews[i] = pv
         }
-        self.pageOffsets = pageOffsets
-        self.pageHeights = pageHeights
     }
 
 
