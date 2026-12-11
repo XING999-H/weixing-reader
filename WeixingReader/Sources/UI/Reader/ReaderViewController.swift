@@ -519,6 +519,15 @@ final class ReaderViewController: UIViewController {
     }
 
     private func handlePageTap(_ point: CGPoint) {
+        // 滚动模式：点击只呼出/隐藏菜单，不翻页（自由滚动）
+        if scrollContainer != nil {
+            if selectionMenu != nil || isOverlayVisible() {
+                dismissOverlays()
+            } else {
+                setBarsVisible(!barsVisible)
+            }
+            return
+        }
         if selectionMenu != nil {
             dismissOverlays()
             return
@@ -890,10 +899,21 @@ final class ReaderViewController: UIViewController {
 
     /// 切换翻页方式（仿真翻页 / 左右平移）
     @objc private func handleTurnModeTap() {
-        settings.pageTurnMode = (settings.pageTurnMode == .curl) ? .slide : .curl
+        // 三态循环：slide → curl → scroll → slide
+        switch settings.pageTurnMode {
+        case .slide: settings.pageTurnMode = .curl
+        case .curl:  settings.pageTurnMode = .scroll
+        case .scroll: settings.pageTurnMode = .slide
+        }
         LibraryStore.shared.updateSettings { $0.pageTurnMode = self.settings.pageTurnMode }
         buildPageViewController(resetTo: currentLocation)
-        showToast(settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移")
+        let name: String
+        switch settings.pageTurnMode {
+        case .slide: name = "左右平移"
+        case .curl:  name = "仿真翻页"
+        case .scroll: name = "上下滚动"
+        }
+        showToast(name)
     }
 
     // MARK: - 自动阅读

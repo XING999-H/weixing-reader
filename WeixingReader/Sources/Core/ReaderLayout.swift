@@ -222,6 +222,10 @@ final class ReaderPageView: UIView {
     }
     /// 滚屏模式的垂直滚动偏移（像素），正数表示内容向上移动
     var scrollOffset: CGFloat = 0 {
+    /// 是否隐藏页眉页脚（滚动模式下只需在最顶部/最底部显示一次）
+    var hideHeaderFooter: Bool = false {
+        didSet { setNeedsDisplay() }
+    }
         didSet { setNeedsDisplay() }
     }
     var bookProgress: Double = 0 {
@@ -338,59 +342,40 @@ final class ReaderPageView: UIView {
         theme.background.setFill()
         context.fill(bounds)
 
-        // 顶部章节标题
-        let headerAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 11),
-            .foregroundColor: theme.secondaryText
-        ]
-        (layout.chapterTitle as NSString).draw(at: CGPoint(x: insets.left, y: max(insets.top - 22, 50)),
-                                               withAttributes: headerAttributes)
-
-        // 顶部右侧进度
-        let percentText = "\(max(0, min(100, Int(bookProgress * 100))))%"
-        let percentAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 11),
-            .foregroundColor: theme.secondaryText
-        ]
-        let percentSize = (percentText as NSString).size(withAttributes: percentAttributes)
-        (percentText as NSString).draw(at: CGPoint(x: bounds.width - insets.right - percentSize.width,
-                                                   y: max(insets.top - 22, 50)),
-                                       withAttributes: percentAttributes)
-
-        // 正文层：翻转坐标系后用 CTLine 绘制
-        context.saveGState()
-        context.textMatrix = .identity
-        context.translateBy(x: 0, y: bounds.height)
-        context.scaleBy(x: 1, y: -1)
-        let flippedHeight = bounds.height
-        let clipRect = CGRect(x: insets.left,
-                              y: flippedHeight - insets.top - content.height,
-                              width: content.width,
-                              height: content.height)
-        context.clip(to: clipRect)
-
-        drawRanges(in: layout, page: page, context: context)
-
-        for lineIndex in page.firstLine..<page.lastLine {
-            let baseline = baselineY(forLine: lineIndex, page: page)
-            let flippedBaseline = flippedHeight - baseline
-            context.textPosition = CGPoint(x: insets.left, y: flippedBaseline)
-            CTLineDraw(layout.lines[lineIndex], context)
+        // 页眉页脚（滚动模式隐藏）
+        if !hideHeaderFooter {
+            // 顶部章节标题
+            let headerAttributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 11),
+                .foregroundColor: theme.secondaryText
+            ]
+            (layout.chapterTitle as NSString).draw(at: CGPoint(x: insets.left, y: max(insets.top - 22, 50)),
+                                                   withAttributes: headerAttributes)
+    
+            // 顶部右侧进度
+            let percentText = "\(max(0, min(100, Int(bookProgress * 100))))%"
+            let percentAttributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 11),
+                .foregroundColor: theme.secondaryText
+            ]
+            let percentSize = (percentText as NSString).size(withAttributes: percentAttributes)
+            (percentText as NSString).draw(at: CGPoint(x: bounds.width - insets.right - percentSize.width,
+                                                       y: max(insets.top - 22, 50)),
+                                           withAttributes: percentAttributes)
+    
+            // 底部页脚
+            let footerAttributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 10),
+                .foregroundColor: theme.secondaryText
+            ]
+            let footerY = bounds.height - insets.bottom + 20
+            (bookTitle as NSString).draw(at: CGPoint(x: insets.left, y: footerY), withAttributes: footerAttributes)
+            let pageText = "第 \(pageIndex + 1)/\(layout.pageCount) 页"
+            let pageSize = (pageText as NSString).size(withAttributes: footerAttributes)
+            (pageText as NSString).draw(at: CGPoint(x: bounds.width - insets.right - pageSize.width, y: footerY),
+                                        withAttributes: footerAttributes)
+    
         }
-        context.restoreGState()
-
-        // 底部页脚
-        let footerAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 10),
-            .foregroundColor: theme.secondaryText
-        ]
-        let footerY = bounds.height - insets.bottom + 20
-        (bookTitle as NSString).draw(at: CGPoint(x: insets.left, y: footerY), withAttributes: footerAttributes)
-        let pageText = "第 \(pageIndex + 1)/\(layout.pageCount) 页"
-        let pageSize = (pageText as NSString).size(withAttributes: footerAttributes)
-        (pageText as NSString).draw(at: CGPoint(x: bounds.width - insets.right - pageSize.width, y: footerY),
-                                    withAttributes: footerAttributes)
-
         // 电量/时间装饰（阅读器不显示状态栏，用底部小字替代）
         let timeText = ReaderPageView.timeFormatter.string(from: Date())
         let timeSize = (timeText as NSString).size(withAttributes: footerAttributes)

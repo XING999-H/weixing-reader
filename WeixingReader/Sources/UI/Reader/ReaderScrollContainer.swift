@@ -38,6 +38,7 @@ final class ReaderScrollContainer: UIView {
     }
 
     private func setup() {
+        isUserInteractionEnabled = true
         backgroundColor = .clear
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = true
@@ -47,7 +48,9 @@ final class ReaderScrollContainer: UIView {
         scrollView.addSubview(contentView)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-        scrollView.addGestureRecognizer(tap)
+        tap.delegate = self
+        tap.cancelsTouchesInView = false
+        addGestureRecognizer(tap)
     }
 
     override func layoutSubviews() {
@@ -120,6 +123,7 @@ final class ReaderScrollContainer: UIView {
             pv.chapterHighlights = highlights
             pv.speakingRange = speakingRangeValue
             pv.bookProgress = bookProgressValue
+            pv.hideHeaderFooter = true   // 滚动模式不画每页的页眉页脚
             contentView.addSubview(pv)
             pageViews[i] = pv
         }
@@ -184,5 +188,13 @@ extension ReaderScrollContainer: UIScrollViewDelegate {
         if page < layout.pages.count {
             onScroll?(layout.pages[page].firstLine)
         }
+    }
+}
+
+extension ReaderScrollContainer: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // 允许点击与滚动同时识别
+        return true
     }
 }
