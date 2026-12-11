@@ -90,7 +90,7 @@ enum ReaderLayoutBuilder {
         // 微信读书正文行距偏宽松：行间距按字号比例给足
         paragraphStyle.lineSpacing = settings.lineSpacing + settings.fontSize * 0.12
         paragraphStyle.paragraphSpacing = settings.paragraphSpacing
-        paragraphStyle.firstLineHeadIndent = settings.fontSize * 2
+        paragraphStyle.firstLineHeadIndent = settings.fontSize * settings.firstLineIndent
         paragraphStyle.headIndent = 0
         paragraphStyle.alignment = .justified
         paragraphStyle.lineBreakMode = .byWordWrapping
@@ -218,6 +218,10 @@ final class ReaderPageView: UIView {
         didSet { setNeedsDisplay() }
     }
     var speakingRange: NSRange? {
+    /// 滚屏模式的垂直滚动偏移（像素），正数表示内容向上移动
+    var scrollOffset: CGFloat = 0 {
+        didSet { setNeedsDisplay() }
+    }
         didSet { setNeedsDisplay() }
     }
     var bookProgress: Double = 0 {
@@ -317,7 +321,7 @@ final class ReaderPageView: UIView {
     private func baselineY(forLine lineIndex: Int, page: ReaderPageRange) -> CGFloat {
         guard let layout = layout else { return 0 }
         let lineTop = layout.lineTops[lineIndex]
-        return layout.metrics.insets.top + (page.pageTop - lineTop) + layout.ascents[lineIndex]
+        return layout.metrics.insets.top + (page.pageTop - lineTop) + layout.ascents[lineIndex] - scrollOffset
     }
 
     override func draw(_ rect: CGRect) {

@@ -224,6 +224,8 @@ struct ReaderSettings: Codable {
     var fontFamily: ReaderFontFamily = .cangerjinkai
     var lineSpacing: CGFloat = 8
     var paragraphSpacing: CGFloat = 12
+    /// 首行缩进字数（0=顶格，2=缩进两字）
+    var firstLineIndent: CGFloat = 2
     /// 默认白色背景（微信读书「颜色」第 1 个）
     var themeIndex: Int = 0
     var pageTurnMode: PageTurnMode = .curl

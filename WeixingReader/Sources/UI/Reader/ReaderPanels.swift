@@ -351,13 +351,21 @@ final class ReaderFontPanel: ReaderBottomPanel {
         contentContainer.addSubviews(fontChip, indentChip, turnChip)
     }
 
+    private func turnModeTitle(_ mode: PageTurnMode) -> String {
+        switch mode {
+        case .slide: return "左右平移"
+        case .curl: return "仿真翻页"
+        case .scroll: return "上下滚动"
+        }
+    }
+
     private func updateValues() {
         sizeValueLabel.text = "\(Int(settings.fontSize))"
         sizeSlider.setValue(Double((settings.fontSize - 12) / 20))
         marginSlider.setValue(Double(settings.paragraphSpacing / 24))
         lineSpacingSlider.setValue(Double(settings.lineSpacing / 20))
         fontChip.setTitle(settings.fontFamily.displayName, for: .normal)
-        turnChip.setTitle(settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移", for: .normal)
+        turnChip.setTitle(turnModeTitle(settings.pageTurnMode), for: .normal)
     }
 
     override func layoutContent() {
@@ -403,21 +411,43 @@ final class ReaderFontPanel: ReaderBottomPanel {
     @objc private func handleIndentChip() {
         let sheet = UIAlertController(title: "首行", message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "首行顶格", style: .default) { [weak self] _ in
-            self?.indentChip.setTitle("首行顶格", for: .normal)
+            guard let self = self else { return }
+            self.settings.firstLineIndent = 0
+            self.indentChip.setTitle("首行顶格", for: .normal)
+            self.onSettingsChanged?(self.settings)
         })
-        sheet.addAction(UIAlertAction(title: "首行缩进两字", style: .default) { [weak self] _ in
-            self?.indentChip.setTitle("首行缩进", for: .normal)
+        sheet.addAction(UIAlertAction(title: "首行缩进", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            self.settings.firstLineIndent = 2
+            self.indentChip.setTitle("首行缩进", for: .normal)
+            self.onSettingsChanged?(self.settings)
         })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         showSheet(sheet, from: indentChip)
     }
 
     @objc private func handleTurnChip() {
-        settings.pageTurnMode = (settings.pageTurnMode == .curl) ? .slide : .curl
-        turnChip.setTitle(settings.pageTurnMode == .curl ? "仿真翻页" : "左右平移", for: .normal)
-        onSettingsChanged?(settings)
+        let sheet = UIAlertController(title: "翻页方式", message: nil, preferredStyle: .actionSheet)
+        let modes: [(String, PageTurnMode)] = [
+            ("左右平移", .slide),
+            ("仿真翻页", .curl),
+            ("上下滚动", .scroll)
+        ]
+        for (title, mode) in modes {
+            let action = UIAlertAction(title: title, style: .default) { [weak self] _ in
+                guard let self = self else { return }
+                self.settings.pageTurnMode = mode
+                self.turnChip.setTitle(title, for: .normal)
+                self.onSettingsChanged?(self.settings)
+            }
+            if settings.pageTurnMode == mode {
+                action.setValue(true, forKey: "checked")
+            }
+            sheet.addAction(action)
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        showSheet(sheet, from: turnChip)
     }
-
     private func showSheet(_ sheet: UIAlertController, from view: UIView) {
         if let pop = sheet.popoverPresentationController {
             pop.sourceView = view
