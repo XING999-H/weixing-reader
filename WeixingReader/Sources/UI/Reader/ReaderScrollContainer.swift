@@ -56,6 +56,11 @@ final class ReaderScrollContainer: UIView {
         tap.delegate = self
         tap.cancelsTouchesInView = false
         addGestureRecognizer(tap)
+
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.5
+        longPress.delegate = self
+        addGestureRecognizer(longPress)
     }
 
     override func layoutSubviews() {
@@ -132,12 +137,6 @@ final class ReaderScrollContainer: UIView {
         pv.hideHeader = false
         pv.hideFooter = false
         pv.wholeChapterMode = true   // 新增：绘制整章而非单页
-        pv.onTap = { [weak self] point in
-            self?.onTap?(point)
-        }
-        pv.onLongPress = { [weak self] point, range in
-            self?.onLongPress?(point, range)
-        }
         scrollView.addSubview(pv)
         scrollView.contentSize = CGSize(width: bounds.width, height: totalH)
         contentPageView = pv
@@ -216,6 +215,29 @@ final class ReaderScrollContainer: UIView {
     }
 
     // MARK: - 手势
+
+    @objc private func handleLongPress(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began, let layout = chapterLayout else { return }
+        let point = g.location(in: self)
+        // 计算点击位置对应的行和字符范围
+        let y = point.y
+        var hitLine: Int?
+        let insets = layout.metrics.insets
+        let firstTop = layout.lineTops.first ?? 0
+        for i in 0..<layout.lineTops.count {
+            let lineY = insets.top + (firstTop - layout.lineTops[i])
+            let lineH = layout.ascents[i] + layout.descents[i] + layout.leadings[i]
+            if y >= lineY && y <= lineY + lineH {
+                hitLine = i
+                break
+            }
+        }
+        guard let lineIndex = hitLine, lineIndex < layout.lines.count else { return }
+        let line = layout.lines[lineIndex]
+        let lineRange = CTLineGetStringRange(line)
+        let range = NSRange(location: lineRange.location, length: lineRange.length)
+        onLongPress?(point, range)
+    }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
         let point = g.location(in: self)
