@@ -234,26 +234,34 @@ final class ReaderViewController: UIViewController {
         pageViewController = nil
         scrollContainer?.removeFromSuperview()
 
-        guard let layout = layout(for: location.chapterIndex) else { return }
         let container = ReaderScrollContainer(frame: view.bounds)
         container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.configure(layout: layout,
-                            chapterIndex: location.chapterIndex,
+        // 提供布局数据（懒加载整本书的章节布局）
+        container.layoutProvider = { [weak self] ch in
+            self?.layout(for: ch)
+        }
+        container.configure(chapterCount: chapters.count,
+                            startChapter: location.chapterIndex,
+                            startPage: location.pageIndex,
                             theme: currentTheme,
                             settings: settings,
                             bookTitle: book.title,
-                            highlights: highlights(forChapter: location.chapterIndex),
-                            speakingRange: speakingRange,
-                            bookProgress: bookProgress(at: location),
-                            initialPage: location.pageIndex)
+                            bookID: book.id)
         container.onTap = { [weak self] point in
             self?.handlePageTap(point)
         }
-        container.onScroll = { [weak self] _ in
-            // 滚动位置同步到 currentLocation
-            guard let self = self, let sc = self.scrollContainer else { return }
-            self.currentLocation = ReaderPageLocation(chapterIndex: self.currentLocation.chapterIndex,
-                                                      pageIndex: sc.currentPageIndex)
+        container.onScroll = { [weak self] chapter, page in
+            guard let self = self else { return }
+            let oldChapter = self.currentLocation.chapterIndex
+            self.currentLocation = ReaderPageLocation(chapterIndex: chapter, pageIndex: page)
+            if oldChapter != chapter {
+                self.updateBarsContent()
+            }
+        }
+        container.onLongPress = { [weak self] point, range in
+            guard let self = self else { return }
+            self.pendingSelectionChapter = self.currentLocation.chapterIndex
+            self.handleLongPress(at: point, range: range)
         }
         view.insertSubview(container, at: 0)
         scrollContainer = container
@@ -261,6 +269,7 @@ final class ReaderViewController: UIViewController {
 
         view.bringSubviewToFront(topBar)
         view.bringSubviewToFront(bottomBar)
+        if let btn = ttsFloatingButton { view.bringSubviewToFront(btn) }
     }
 
     private func buildPageViewController(resetTo location: ReaderPageLocation) {
@@ -387,10 +396,24 @@ final class ReaderViewController: UIViewController {
     private func jumpToChapter(_ chapterIndex: Int, pageIndex: Int, continueTTS: Bool) {
         guard chapterIndex >= 0, chapterIndex < chapters.count,
               let layout = layout(for: chapterIndex) else { return }
-        let wasForward = chapterIndex >= currentLocation.chapterIndex
         let target = ReaderPageLocation(chapterIndex: chapterIndex,
                                         pageIndex: min(max(pageIndex, 0), layout.pageCount - 1))
         currentLocation = target
+
+        // 滚动模式：直接滚动到目标章节
+        if let sc = scrollContainer {
+            sc.jumpToChapter(chapterIndex, page: target.pageIndex)
+            updateBarsContent()
+            saveProgress()
+            refreshVisiblePages()
+            if continueTTS, tts.isSpeaking || tts.isPaused {
+                startSpeaking(chapterIndex: chapterIndex, from: 0)
+            }
+            return
+        }
+
+        // 翻页模式
+        let wasForward = chapterIndex >= currentLocation.chapterIndex
         if let pageVC = makePageViewController(for: target), let pvc = pageViewController {
             pvc.setViewControllers([pageVC], direction: wasForward ? .forward : .reverse, animated: false)
         }
@@ -686,10 +709,17 @@ final class ReaderViewController: UIViewController {
     }
 
     private func refreshVisiblePages(clearSelection: Bool = false) {
-        // 滚动模式：直接更新容器内所有页
+        // 滚动模式：更新主题、高亮、朗读范围
         if let sc = scrollContainer {
             sc.updateTheme(currentTheme, settings: settings)
-            sc.updateSpeakingRange(speakingRange)
+            // 更新各章高亮
+            for ch in 0..<chapters.count {
+                let hs = highlights(forChapter: ch)
+                if !hs.isEmpty {
+                    sc.setHighlights(hs, for: ch)
+                }
+            }
+            sc.updateSpeakingRange(speakingRange, chapter: currentLocation.chapterIndex)
             return
         }
         guard let pvc = pageViewController else { return }
@@ -702,6 +732,7 @@ final class ReaderViewController: UIViewController {
             pageVC.pageView.setNeedsDisplay()
         }
     }
+
     // MARK: - 面板
 
     private func dimBackground() {
@@ -965,22 +996,17 @@ final class ReaderViewController: UIViewController {
     }
 
     private func autoReadTick() {
-        // 滚动模式：平滑上滚
+        // 滚动模式：整本书连续滚动，一路滚到底
         if settings.pageTurnMode == .scroll, let sc = scrollContainer {
-            let step: CGFloat = 3   // 每次 3 点，配合 0.03 秒定时器约 100 pt/s
-            if !sc.isAtBottom {
-                sc.scrollBy(step)
-                return
+            let step: CGFloat = 3   // 配合 0.03 秒定时器约 100 pt/s
+            let reachedBottom = sc.scrollBy(step)
+            // 同步当前章节
+            let ch = sc.currentChapterIndex
+            if ch != currentLocation.chapterIndex {
+                currentLocation = ReaderPageLocation(chapterIndex: ch, pageIndex: sc.currentPageInChapter)
+                updateBarsContent()
             }
-            // 滚到底，进下一章
-            let nextChapter = currentLocation.chapterIndex + 1
-            if nextChapter < chapters.count {
-                jumpToChapter(nextChapter, pageIndex: 0, continueTTS: false)
-                // 重置滚动位置
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                    self?.scrollContainer?.scrollToPage(0, animated: false)
-                }
-            } else {
+            if reachedBottom {
                 stopAutoRead()
                 showToast("本书已读完")
             }
@@ -1008,6 +1034,7 @@ final class ReaderViewController: UIViewController {
             }
         }
     }
+
     private func apply(settings newSettings: ReaderSettings) {
         let preservedOffset = currentCharOffset()
         let themeChanged = newSettings.themeIndex != settings.themeIndex
@@ -1327,14 +1354,8 @@ final class ReaderViewController: UIViewController {
         speakingRange = range
 
         // 滚动模式：高亮 + 自动滚到朗读位置
-        if let sc = scrollContainer, let layout = layouts[currentLocation.chapterIndex] {
-            sc.updateSpeakingRange(range)
-            let targetPage = layout.pageIndex(containingCharOffset: range.location)
-            if targetPage != sc.currentPageIndex {
-                sc.scrollToPage(targetPage, animated: true)
-            }
-            currentLocation = ReaderPageLocation(chapterIndex: currentLocation.chapterIndex,
-                                                 pageIndex: targetPage)
+        if let sc = scrollContainer {
+            sc.updateSpeakingRange(range, chapter: currentLocation.chapterIndex)
             return
         }
 
@@ -1351,6 +1372,7 @@ final class ReaderViewController: UIViewController {
         }
         refreshVisiblePages()
     }
+
     private func handleTTSChapterFinished() {
         let nextChapter = currentLocation.chapterIndex + 1
         if nextChapter < chapters.count {

@@ -236,6 +236,10 @@ final class ReaderPageView: UIView {
     var wholeChapterMode: Bool = false {
         didSet { setNeedsDisplay() }
     }
+    /// 是否在顶部显示章节名（滚动模式）
+    var showChapterTitle: Bool = false {
+        didSet { setNeedsDisplay() }
+    }
     var bookProgress: Double = 0 {
         didSet { setNeedsDisplay() }
     }
@@ -357,6 +361,19 @@ final class ReaderPageView: UIView {
 
         theme.background.setFill()
         context.fill(bounds)
+
+        // 滚动模式：顶部显示章节名
+        if showChapterTitle {
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+                .foregroundColor: theme.text
+            ]
+            let titleRect = CGRect(x: insets.left, y: 24, width: bounds.width - insets.left - insets.right, height: 26)
+            (layout.chapterTitle as NSString).draw(in: titleRect, withAttributes: titleAttrs)
+            // 分隔线
+            theme.divider.setFill()
+            context.fill(CGRect(x: insets.left, y: 54, width: bounds.width - insets.left - insets.right, height: 0.5))
+        }
 
         // 页眉页脚（滚动模式隐藏）
         if !hideHeader {
