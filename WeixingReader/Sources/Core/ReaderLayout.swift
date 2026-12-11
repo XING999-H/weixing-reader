@@ -232,6 +232,10 @@ final class ReaderPageView: UIView {
     var hideFooter: Bool = false {
         didSet { setNeedsDisplay() }
     }
+    /// 滚动模式：绘制整章而非单页
+    var wholeChapterMode: Bool = false {
+        didSet { setNeedsDisplay() }
+    }
     var bookProgress: Double = 0 {
         didSet { setNeedsDisplay() }
     }
@@ -329,17 +333,25 @@ final class ReaderPageView: UIView {
     private func baselineY(forLine lineIndex: Int, page: ReaderPageRange) -> CGFloat {
         guard let layout = layout else { return 0 }
         let lineTop = layout.lineTops[lineIndex]
-        return layout.metrics.insets.top + (page.pageTop - lineTop) + layout.ascents[lineIndex] - scrollOffset
+        // 整章模式下滚动由 UIScrollView 负责，不需要额外偏移
+        let extraOffset: CGFloat = wholeChapterMode ? 0 : scrollOffset
+        return layout.metrics.insets.top + (page.pageTop - lineTop) + layout.ascents[lineIndex] - extraOffset
     }
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext(),
               let layout = layout,
-              pageIndex >= 0,
-              pageIndex < layout.pages.count else {
+               wholeChapterMode || (pageIndex >= 0 && pageIndex < layout.pages.count) else {
             return
         }
-        let page = layout.pages[pageIndex]
+        // 滚动模式：用伪 page 覆盖整章
+        let page: ReaderPageRange = wholeChapterMode
+            ? ReaderPageRange(firstLine: 0,
+                                lastLine: layout.lines.count,
+                                charStart: 0,
+                                charEnd: layout.attributedText.length,
+                                pageTop: layout.lineTops.first ?? 0)
+            : layout.pages[pageIndex]
         let insets = layout.metrics.insets
         let content = contentRect
 
@@ -395,10 +407,12 @@ final class ReaderPageView: UIView {
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
         let flippedHeight = bounds.height
+        // 整章模式裁剪到整个视图高度，普通模式裁剪到单页内容区
+        let clipH = wholeChapterMode ? (flippedHeight - insets.top) : content.height
         let clipRect = CGRect(x: insets.left,
-                              y: flippedHeight - insets.top - content.height,
+                              y: flippedHeight - insets.top - clipH,
                               width: content.width,
-                              height: content.height)
+                              height: clipH)
         context.clip(to: clipRect)
 
         drawRanges(in: layout, page: page, context: context)

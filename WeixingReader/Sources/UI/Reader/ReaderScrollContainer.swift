@@ -3,11 +3,12 @@ import UIKit
 /// 上下滚动阅读容器
 ///
 /// 微信读书「上下滚动」模式：
-/// - 整个章节内容连续排布，纵向滚动
+/// - **整章内容连续渲染**，没有页的概念，因此没有页间空白
+/// - 纵向自由滚动
 /// - 也用于自动阅读的滚屏模式
 final class ReaderScrollContainer: UIView {
 
-    /// 滚动位置变化（当前字符偏移，用于保存进度）
+    /// 滚动位置变化（用于保存进度）
     var onScroll: ((Int) -> Void)?
     /// 点击
     var onTap: ((CGPoint) -> Void)?
@@ -15,10 +16,10 @@ final class ReaderScrollContainer: UIView {
     var onLongPress: ((CGPoint, NSRange) -> Void)?
 
     let scrollView = UIScrollView()
-    private let contentView = UIView()
+    /// 整章内容视图（一个 pageView 覆盖全章）
+    private var contentPageView: ReaderPageView?
 
     private var chapterLayout: ReaderChapterLayout?
-    private var pageViews: [Int: ReaderPageView] = [:]
     private var currentChapter: Int = 0
 
     private var theme: ReaderTheme = Theme.readerTheme(at: 0)
@@ -27,6 +28,11 @@ final class ReaderScrollContainer: UIView {
     private var highlights: [Highlight] = []
     private var speakingRange: NSRange?
     private var bookProgress: Double = 0
+
+    /// 整章内容的真实高度
+    private(set) var chapterContentHeight: CGFloat = 0
+    /// 每页起始偏移（仅用于页码定位）
+    private var pageOffsets: [CGFloat] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -38,14 +44,13 @@ final class ReaderScrollContainer: UIView {
     }
 
     private func setup() {
-        isUserInteractionEnabled = true
         backgroundColor = .clear
+        isUserInteractionEnabled = true
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = true
         scrollView.alwaysBounceVertical = true
         scrollView.delegate = self
         addSubview(scrollView)
-        scrollView.addSubview(contentView)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
@@ -73,107 +78,89 @@ final class ReaderScrollContainer: UIView {
         self.chapterLayout = layout
         self.currentChapter = chapterIndex
         self.theme = theme
-        self.settingsValue = settings
+        self.settings = settings
         self.bookTitle = bookTitle
         self.highlights = highlights
-        self.speakingRangeValue = speakingRange
-        self.bookProgressValue = bookProgress
-        pageViews.removeAll()
-        contentView.subviews.forEach { $0.removeFromSuperview() }
+        self.speakingRange = speakingRange
+        self.bookProgress = bookProgress
+
+        contentPageView?.removeFromSuperview()
+        contentPageView = nil
+        lastBuiltSize = .zero
         setNeedsLayout()
 
-        // 滚动到指定页
         DispatchQueue.main.async { [weak self] in
             self?.scrollToPage(initialPage, animated: false)
         }
     }
 
-    private var settingsValue: ReaderSettings = ReaderSettings()
-    private var speakingRangeValue: NSRange?
-    private var bookProgressValue: Double = 0
-
     // MARK: - 内容构建
 
     private var lastBuiltSize: CGSize = .zero
-    private var pageHeight: CGFloat = 0
-    /// 每页在内容中的起始偏移
-    private var pageOffsets: [CGFloat] = []
-    /// 每页的实际高度（按内容紧凑计算）
-    private var pageHeights: [CGFloat] = []
 
     private func rebuildContentIfNeeded() {
         guard let layout = chapterLayout, bounds.width > 0 else { return }
-        if lastBuiltSize == bounds.size && !pageViews.isEmpty { return }
+        if lastBuiltSize == bounds.size && contentPageView != nil { return }
         lastBuiltSize = bounds.size
 
-        pageViews.values.forEach { $0.removeFromSuperview() }
-        pageViews.removeAll()
+        contentPageView?.removeFromSuperview()
 
-        let containerH = bounds.height
         let insets = layout.metrics.insets
-        // 正文可视高度（去掉页眉页脚占位）
-        let contentH = max(1, containerH - insets.top - insets.bottom)
+        guard !layout.lineTops.isEmpty else { return }
 
-        // 计算每页的实际高度（按行内容紧凑排布，消除页间空白）
-        // 清空并复用类属性
-        pageOffsets.removeAll()
-        pageHeights.removeAll()
-        // 清空并复用类属性
-        var offset: CGFloat = 0
+        // 整章内容高度：从第一行顶部到最后一行底部
+        let firstTop = layout.lineTops[0]
+        let lastIndex = layout.lineTops.count - 1
+        let lastTop = layout.lineTops[lastIndex]
+        let lastLineH = layout.ascents[lastIndex] + layout.descents[lastIndex] + layout.leadings[lastIndex]
+        // lineTops 在 CoreText 坐标中向下递减
+        let textHeight = max(1, firstTop - lastTop) + lastLineH
+        let totalH = insets.top + textHeight + insets.bottom
+        chapterContentHeight = totalH
 
-        for i in 0..<layout.pageCount {
-            let page = layout.pages[i]
-            var h: CGFloat
-            if page.firstLine < layout.lineTops.count && page.lastLine <= layout.lineTops.count && page.lastLine > page.firstLine {
-                // 用行位置计算真实高度
-                let topLine = page.firstLine
-                let botLine = page.lastLine - 1
-                let topY = layout.lineTops[topLine]
-                let botY = layout.lineTops[botLine]
-                // lineTops 是向下递减的（CoreText 坐标）
-                let used = max(1, topY - botY)
-                // 加上最后一行的高度
-                let lastLineH = layout.ascents[botLine] + layout.descents[botLine] + layout.leadings[botLine]
-                h = used + lastLineH + insets.top + insets.bottom
-            } else {
-                h = containerH
-            }
-            // 至少保证不小于原页高的一半，避免过碎
-            h = max(h, containerH * 0.3)
-            pageOffsets.append(offset)
-            pageHeights.append(h)
-            offset += h
+        // 用一个覆盖整章的 pageView
+        let pv = ReaderPageView(frame: CGRect(x: 0, y: 0, width: bounds.width, height: totalH))
+        pv.layout = layout
+        pv.pageIndex = 0
+        pv.theme = theme
+        pv.settings = settings
+        pv.bookTitle = bookTitle
+        pv.chapterHighlights = highlights
+        pv.speakingRange = speakingRange
+        pv.bookProgress = bookProgress
+        // 滚动模式：页眉只在顶部显示，页脚只在底部显示
+        pv.hideHeader = false
+        pv.hideFooter = false
+        pv.wholeChapterMode = true   // 新增：绘制整章而非单页
+        pv.onTap = { [weak self] point in
+            self?.onTap?(point)
         }
+        pv.onLongPress = { [weak self] point, range in
+            self?.onLongPress?(point, range)
+        }
+        scrollView.addSubview(pv)
+        scrollView.contentSize = CGSize(width: bounds.width, height: totalH)
+        contentPageView = pv
 
-        pageHeight = containerH   // 保留原值用于页码计算
-        contentView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(offset, containerH))
-        scrollView.contentSize = contentView.bounds.size
-
-        for i in 0..<layout.pageCount {
-            let pv = ReaderPageView(frame: CGRect(x: 0, y: pageOffsets[i], width: bounds.width, height: pageHeights[i]))
-            pv.layout = layout
-            pv.pageIndex = i
-            pv.theme = theme
-            pv.settings = settingsValue
-            pv.bookTitle = bookTitle
-            pv.chapterHighlights = highlights
-            pv.speakingRange = speakingRangeValue
-            pv.bookProgress = bookProgressValue
-            // 滚动模式：页眉只在第一页、页脚只在最后一页显示
-            pv.hideHeader = (i != 0)
-            pv.hideFooter = (i != layout.pageCount - 1)
-            contentView.addSubview(pv)
-            pageViews[i] = pv
+        // 计算每页起始偏移（用于页码和跳转）
+        pageOffsets.removeAll()
+        for page in layout.pages {
+            guard page.firstLine < layout.lineTops.count else {
+                pageOffsets.append(0)
+                continue
+            }
+            let pageTop = layout.lineTops[page.firstLine]
+            let offset = insets.top + (firstTop - pageTop)
+            pageOffsets.append(max(0, offset))
         }
     }
 
-
     // MARK: - 滚动控制
 
-    /// 当前页索引
+    /// 当前页索引（用于进度显示）
     var currentPageIndex: Int {
         guard !pageOffsets.isEmpty else { return 0 }
-        let y = scrollView.contentOffset.y + bounds.height * 0.4
+        let y = scrollView.contentOffset.y + bounds.height * 0.35
         var result = 0
         for i in 0..<pageOffsets.count where pageOffsets[i] <= y {
             result = i
@@ -184,7 +171,9 @@ final class ReaderScrollContainer: UIView {
     func scrollToPage(_ page: Int, animated: Bool) {
         guard !pageOffsets.isEmpty else { return }
         let target = min(max(0, page), pageOffsets.count - 1)
-        scrollView.setContentOffset(CGPoint(x: 0, y: pageOffsets[target]), animated: animated)
+        let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+        let y = min(pageOffsets[target], maxY)
+        scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
     }
 
     /// 平滑滚动（自动阅读用）：按像素推进
@@ -202,34 +191,45 @@ final class ReaderScrollContainer: UIView {
 
     func updateTheme(_ theme: ReaderTheme, settings: ReaderSettings) {
         self.theme = theme
-        self.settingsValue = settings
-        for (_, pv) in pageViews {
-            pv.theme = theme
-            pv.settings = settings
-        }
+        self.settings = settings
+        contentPageView?.theme = theme
+        contentPageView?.settings = settings
+        lastBuiltSize = .zero
+        setNeedsLayout()
     }
 
     func updateSpeakingRange(_ range: NSRange?) {
-        speakingRangeValue = range
-        for (_, pv) in pageViews {
-            pv.speakingRange = range
+        speakingRange = range
+        contentPageView?.speakingRange = range
+        // 朗读时自动滚动到高亮位置
+        guard let layout = chapterLayout, let r = range, !layout.lineTops.isEmpty else { return }
+        let page = layout.pageIndex(containingCharOffset: r.location)
+        if page < layout.pages.count, page < pageOffsets.count {
+            let targetY = pageOffsets[page]
+            let visibleTop = scrollView.contentOffset.y
+            let visibleBottom = visibleTop + scrollView.bounds.height
+            // 只在目标不可见时才滚动
+            if targetY < visibleTop || targetY > visibleBottom - 120 {
+                scrollView.setContentOffset(CGPoint(x: 0, y: max(0, targetY - 60)), animated: true)
+            }
         }
     }
 
     // MARK: - 手势
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
-        onTap?(g.location(in: self))
+        let point = g.location(in: self)
+        onTap?(point)
     }
 }
 
 extension ReaderScrollContainer: UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard let layout = chapterLayout, !pageOffsets.isEmpty else { return }
+        guard let layout = chapterLayout else { return }
         let page = currentPageIndex
         if page < layout.pages.count {
-            onScroll?(layout.pages[page].firstLine)
+            onScroll?(layout.pages[page].charStart)
         }
     }
 }
