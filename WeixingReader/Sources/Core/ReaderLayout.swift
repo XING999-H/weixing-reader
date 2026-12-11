@@ -224,8 +224,12 @@ final class ReaderPageView: UIView {
     var scrollOffset: CGFloat = 0 {
         didSet { setNeedsDisplay() }
     }
-    /// 是否隐藏页眉页脚（滚动模式下只需在最顶部/最底部显示一次）
-    var hideHeaderFooter: Bool = false {
+    /// 是否隐藏页眉（滚动模式下只在第一页显示）
+    var hideHeader: Bool = false {
+        didSet { setNeedsDisplay() }
+    }
+    /// 是否隐藏页脚（滚动模式下只在最后一页显示）
+    var hideFooter: Bool = false {
         didSet { setNeedsDisplay() }
     }
     var bookProgress: Double = 0 {
@@ -343,7 +347,7 @@ final class ReaderPageView: UIView {
         context.fill(bounds)
 
         // 页眉页脚（滚动模式隐藏）
-        if !hideHeaderFooter {
+        if !hideHeader {
             // 顶部章节标题
             let headerAttributes: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 11),
@@ -362,7 +366,10 @@ final class ReaderPageView: UIView {
             (percentText as NSString).draw(at: CGPoint(x: bounds.width - insets.right - percentSize.width,
                                                        y: max(insets.top - 22, 50)),
                                            withAttributes: percentAttributes)
-    
+        }
+
+        // 页脚（滚动模式只在最后一页显示）
+        if !hideFooter {
             // 底部页脚
             let footerAttributes: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 10),

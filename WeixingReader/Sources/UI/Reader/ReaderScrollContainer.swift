@@ -123,7 +123,9 @@ final class ReaderScrollContainer: UIView {
             pv.chapterHighlights = highlights
             pv.speakingRange = speakingRangeValue
             pv.bookProgress = bookProgressValue
-            pv.hideHeaderFooter = true   // 滚动模式不画每页的页眉页脚
+            // 滚动模式：页眉只在第一页、页脚只在最后一页显示
+            pv.hideHeader = (i != 0)
+            pv.hideFooter = (i != layout.pageCount - 1)
             contentView.addSubview(pv)
             pageViews[i] = pv
         }
