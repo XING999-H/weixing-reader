@@ -197,6 +197,8 @@ enum ReaderLayoutBuilder {
 
 /// 单页视图：CoreText 绘制正文，负责点击分区与长按取词
 final class ReaderPageView: UIView {
+    /// 章节标题区域高度（绘制与测量必须用同一值，否则偏移错位）
+    static let chapterTitleHeight: CGFloat = 46
 
     var layout: ReaderChapterLayout? {
         didSet {
@@ -339,7 +341,9 @@ final class ReaderPageView: UIView {
         let lineTop = layout.lineTops[lineIndex]
         // 整章模式下滚动由 UIScrollView 负责，不需要额外偏移
         let extraOffset: CGFloat = wholeChapterMode ? 0 : scrollOffset
-        return layout.metrics.insets.top + (page.pageTop - lineTop) + layout.ascents[lineIndex] - extraOffset
+        // 章节标题占用的额外高度（让正文整体下移，与标题不重叠）
+        let titleOffset: CGFloat = (wholeChapterMode || showChapterTitle) ? ReaderPageView.chapterTitleHeight : 0
+        return titleOffset + layout.metrics.insets.top + (page.pageTop - lineTop) + layout.ascents[lineIndex] - extraOffset
     }
 
     override func draw(_ rect: CGRect) {

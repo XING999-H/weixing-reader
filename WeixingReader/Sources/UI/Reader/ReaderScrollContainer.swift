@@ -49,6 +49,8 @@ final class ReaderScrollContainer: UIView {
 
     private var lastBuiltSize: CGSize = .zero
     private var isLayingOut = false
+    /// 是否已完成首次定位（之后的 relayout 不再重置位置）
+    private var hasJumpedOnce = false
     /// 跳转中：阻断 scrollViewDidScroll 的回写，避免被旧偏移覆盖
     private var isJumping = false
 
@@ -156,7 +158,7 @@ final class ReaderScrollContainer: UIView {
         return chapterTitleHeight + insets.top + textHeight + insets.bottom
     }
 
-    private var chapterTitleHeight: CGFloat { 46 }
+    private var chapterTitleHeight: CGFloat { ReaderPageView.chapterTitleHeight }
 
     /// 重建全部偏移表（只测高度，非常轻量）
     private func relayoutAll() {
@@ -180,10 +182,19 @@ final class ReaderScrollContainer: UIView {
         chapterContentHeight = max(offset, bounds.height)
         scrollView.contentSize = CGSize(width: bounds.width, height: chapterContentHeight)
 
-        currentChapter = min(max(0, startChapter), max(0, totalChapterCount - 1))
-        let y = max(0, min((chapterOffsets[currentChapter] ?? 0) + offsetForPage(startPage, chapter: currentChapter),
-                           chapterContentHeight - bounds.height))
-        scrollView.contentOffset = CGPoint(x: 0, y: y)
+        // 首次建立时跳回起始位置；之后重排不改变当前阅读位置
+        if !hasJumpedOnce {
+            hasJumpedOnce = true
+            currentChapter = min(max(0, startChapter), max(0, totalChapterCount - 1))
+            let startY = max(0, min((chapterOffsets[currentChapter] ?? 0) + offsetForPage(startPage, chapter: currentChapter),
+                                 chapterContentHeight - bounds.height))
+            scrollView.contentOffset = CGPoint(x: 0, y: startY)
+        } else {
+            // 保持当前滚动位置
+            let curY = scrollView.contentOffset.y
+            let maxY = max(0, chapterContentHeight - bounds.height)
+            scrollView.contentOffset = CGPoint(x: 0, y: min(curY, maxY))
+        }
         updateMountedViews()
     }
 
@@ -331,30 +342,33 @@ final class ReaderScrollContainer: UIView {
 
     func jumpToChapter(_ chapter: Int, page: Int) {
         let ch = min(max(0, chapter), max(0, totalChapterCount - 1))
-        guard bounds.width > 0, totalChapterCount > 0 else { return }
-
-        // 确保全书偏移表已建立
-        if chapterOffsets.isEmpty {
-            relayoutAll()
+        guard bounds.width > 0, totalChapterCount > 0 else {
+            AppLog.info("[Scroll] jump ignored bounds=\(bounds.width)x\(bounds.height) count=\(totalChapterCount)")
+            return
         }
 
-        // 关键：全量校准所有章节的真实高度，
-        // 否则 chapterOffsets 累计误差会让跳转落到错误章节。
+        if chapterOffsets.isEmpty { relayoutAll() }
+        hasJumpedOnce = true
+
+        // 全量校准真实高度（估算值与实际绘制不一致会让跳转错位）
         calibrateAll()
 
         isJumping = true
         defer { isJumping = false }
         currentChapter = ch
-        guard let base = chapterOffsets[ch] else { return }
+
+        guard let base = chapterOffsets[ch] else {
+            AppLog.info("[Scroll] jump ch=\(ch) no offset")
+            return
+        }
         let extra = offsetForPage(max(0, page), chapter: ch)
         let maxY = max(0, chapterContentHeight - bounds.height)
         let y = min(max(0, base + extra), maxY)
         scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
         updateMountedViews()
+        AppLog.info("[Scroll] jump ch=\(ch) page=\(page) base=\(Int(base)) extra=\(Int(extra)) y=\(Int(y)) maxY=\(Int(maxY)) total=\(Int(chapterContentHeight))")
     }
 
-    /// 校正 0...target 章的真实高度（构建这些章的布局，随后由 trim 释放）
-    /// 全量校准：把每一章的真实高度都算出来（跳章必须这样做，否则偏移累计误差会让跳转错位）
     private func calibrateAll() {
         guard bounds.width > 0, totalChapterCount > 0 else { return }
         onCalibrationChange?(true)
