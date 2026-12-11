@@ -371,7 +371,7 @@ final class ReaderPageView: UIView {
             let titleRect = CGRect(x: insets.left, y: 24, width: bounds.width - insets.left - insets.right, height: 26)
             (layout.chapterTitle as NSString).draw(in: titleRect, withAttributes: titleAttrs)
             // 分隔线
-            theme.divider.setFill()
+            theme.secondaryText.withAlphaComponent(0.22).setFill()
             context.fill(CGRect(x: insets.left, y: 54, width: bounds.width - insets.left - insets.right, height: 0.5))
         }
 
