@@ -381,6 +381,28 @@ final class ReaderPageView: UIView {
             (timeText as NSString).draw(at: CGPoint(x: bounds.width / 2 - timeSize.width / 2, y: footerY),
                                         withAttributes: footerAttributes)
         }
+        
+        // 正文层：翻转坐标系后用 CTLine 绘制
+        context.saveGState()
+        context.textMatrix = .identity
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        let flippedHeight = bounds.height
+        let clipRect = CGRect(x: insets.left,
+                              y: flippedHeight - insets.top - content.height,
+                              width: content.width,
+                              height: content.height)
+        context.clip(to: clipRect)
+
+        drawRanges(in: layout, page: page, context: context)
+
+        for lineIndex in page.firstLine..<page.lastLine {
+            let baseline = baselineY(forLine: lineIndex, page: page)
+            let flippedBaseline = flippedHeight - baseline
+            context.textPosition = CGPoint(x: insets.left, y: flippedBaseline)
+            CTLineDraw(layout.lines[lineIndex], context)
+        }
+        context.restoreGState()
     }
 
     private func drawRanges(in layout: ReaderChapterLayout, page: ReaderPageRange, context: CGContext) {
