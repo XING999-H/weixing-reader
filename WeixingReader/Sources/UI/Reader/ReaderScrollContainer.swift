@@ -135,7 +135,6 @@ final class ReaderScrollContainer: UIView {
     private func estimateHeight(charCount: Int) -> CGFloat {
         let insets = UIEdgeInsets(top: 72, left: 22, bottom: 60, right: 22)
         let lineH = settings.fontSize * 1.6
-        let usableW = max(1, bounds.width - insets.left - insets.right)
         let perLine = max(1, CGFloat(charsPerLine))
         let lines = CGFloat(charCount) / perLine
         let paragraphGap = lines * settings.paragraphSpacing * 0.3
@@ -292,18 +291,6 @@ final class ReaderScrollContainer: UIView {
                 scrollView.setContentOffset(CGPoint(x: 0, y: newY), animated: false)
             }
         }
-    }
-
-    private func reflowFrom(_ startCh: Int) {
-        guard startCh < totalChapterCount else { return }
-        var offset = chapterOffsets[startCh] ?? 0
-        for ch in startCh..<totalChapterCount {
-            chapterOffsets[ch] = offset
-            offset += chapterHeights[ch] ?? bounds.height
-            mountedViews[ch]?.frame.origin.y = chapterOffsets[ch] ?? 0
-        }
-        chapterContentHeight = max(offset, bounds.height)
-        scrollView.contentSize = CGSize(width: bounds.width, height: chapterContentHeight)
     }
 
     private func unmountAll() {
