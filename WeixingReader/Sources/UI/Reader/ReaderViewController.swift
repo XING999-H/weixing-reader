@@ -943,6 +943,8 @@ final class ReaderViewController: UIViewController {
         }
         LibraryStore.shared.updateSettings { $0.pageTurnMode = self.settings.pageTurnMode }
         buildPageViewController(resetTo: currentLocation)
+        // 自动阅读进行中：按新翻页方式重启定时器（否则间隔会不匹配，导致狂翻页）
+        restartAutoReadForCurrentMode()
         let name: String
         switch settings.pageTurnMode {
         case .slide: name = "左右平移"
@@ -976,6 +978,29 @@ final class ReaderViewController: UIViewController {
             pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
         }
         present(sheet, animated: true)
+    }
+
+    /// 自动阅读进行中且翻页方式变了：用正确的间隔重启定时器
+    private func restartAutoReadForCurrentMode() {
+        guard autoReadTimer != nil else { return }
+        _ = stopAutoReadAndReturnWasRunning()
+        if settings.pageTurnMode == .scroll {
+            autoReadTimer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+                self?.autoReadTick()
+            }
+        } else {
+            autoReadTimer = Timer.scheduledTimer(withTimeInterval: autoReadInterval, repeats: true) { [weak self] _ in
+                self?.autoReadTick()
+            }
+        }
+    }
+
+    /// 停止自动阅读并返回之前是否在运行
+    private func stopAutoReadAndReturnWasRunning() -> Bool {
+        let wasRunning = autoReadTimer != nil
+        autoReadTimer?.invalidate()
+        autoReadTimer = nil
+        return wasRunning
     }
 
     private func startAutoRead(interval: TimeInterval) {

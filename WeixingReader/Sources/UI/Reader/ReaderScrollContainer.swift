@@ -240,10 +240,18 @@ final class ReaderScrollContainer: UIView {
     private func mountChapter(_ ch: Int) {
         guard ch >= 0, ch < totalChapterCount,
               let layout = layoutProvider?(ch), !layout.lineTops.isEmpty else { return }
-        // 保持与估算高度一致的框架，避免滚动跳动；内容按整章绘制，超出部分由 scrollView 裁剪
-        let h = chapterHeights[ch] ?? bounds.height
+
+        // 用真实布局高度校正（估算值可能有偏差）
+        let realH = heightForLayout(layout)
+        let oldH = chapterHeights[ch] ?? realH
+        if abs(oldH - realH) > 0.5 {
+            chapterHeights[ch] = realH
+            // 高度变化 → 重排本章及后续所有章节的偏移
+            reflowFrom(ch)
+        }
+
         let top = chapterOffsets[ch] ?? 0
-        let pv = ReaderPageView(frame: CGRect(x: 0, y: top, width: bounds.width, height: h))
+        let pv = ReaderPageView(frame: CGRect(x: 0, y: top, width: bounds.width, height: realH))
         pv.layout = layout
         pv.pageIndex = 0
         pv.theme = theme
@@ -258,7 +266,34 @@ final class ReaderScrollContainer: UIView {
         mountedViews[ch] = pv
     }
 
-    /// 从某章开始重排偏移
+    /// 从某章开始重排偏移（保持当前阅读位置不变）
+    private func reflowFrom(_ startCh: Int) {
+        guard startCh >= 0, startCh < totalChapterCount else { return }
+        // 记录重排前的当前章节和相对偏移
+        let curCh = currentChapterIndex
+        let curTop = chapterOffsets[curCh] ?? 0
+        let curRelative = scrollView.contentOffset.y - curTop
+
+        var offset = chapterOffsets[startCh] ?? 0
+        for ch in startCh..<totalChapterCount {
+            chapterOffsets[ch] = offset
+            offset += chapterHeights[ch] ?? bounds.height
+            mountedViews[ch]?.frame.origin.y = chapterOffsets[ch] ?? 0
+        }
+        chapterContentHeight = max(offset, bounds.height)
+        scrollView.contentSize = CGSize(width: bounds.width, height: chapterContentHeight)
+
+        // 若当前章节在重排范围内，保持阅读位置
+        if startCh <= curCh {
+            let newTop = chapterOffsets[curCh] ?? 0
+            let maxY = max(0, chapterContentHeight - bounds.height)
+            let newY = min(max(0, newTop + curRelative), maxY)
+            if abs(newY - scrollView.contentOffset.y) > 0.5 {
+                scrollView.setContentOffset(CGPoint(x: 0, y: newY), animated: false)
+            }
+        }
+    }
+
     private func reflowFrom(_ startCh: Int) {
         guard startCh < totalChapterCount else { return }
         var offset = chapterOffsets[startCh] ?? 0
@@ -305,14 +340,48 @@ final class ReaderScrollContainer: UIView {
 
     func jumpToChapter(_ chapter: Int, page: Int) {
         let ch = min(max(0, chapter), max(0, totalChapterCount - 1))
+        guard bounds.width > 0, totalChapterCount > 0 else { return }
+
+        // 确保全书偏移表已建立
+        if chapterOffsets.isEmpty {
+            relayoutAll()
+        }
+
+        // 关键：先把目标章节及之前所有章节的真实高度校正过来，
+        // 否则 chapterOffsets 是估算值，跳转会落到错误位置。
+        calibrateUpTo(ch)
+
         currentChapter = ch
-        if !chapterOffsets.keys.contains(ch) { relayoutAll() }
         guard let base = chapterOffsets[ch] else { return }
-        let extra = offsetForPage(page, chapter: ch)
+        let extra = offsetForPage(max(0, page), chapter: ch)
         let maxY = max(0, chapterContentHeight - bounds.height)
         let y = min(max(0, base + extra), maxY)
         scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
         updateMountedViews()
+    }
+
+    /// 校正 0...target 章的真实高度（构建这些章的布局，随后由 trim 释放）
+    private func calibrateUpTo(_ target: Int) {
+        var changed = false
+        for ch in 0...min(target, totalChapterCount - 1) {
+            guard let layout = layoutProvider?(ch), !layout.lineTops.isEmpty else { continue }
+            let realH = heightForLayout(layout)
+            let oldH = chapterHeights[ch] ?? 0
+            if abs(oldH - realH) > 0.5 {
+                chapterHeights[ch] = realH
+                changed = true
+            }
+        }
+        guard changed else { return }
+        // 重排全部偏移（保持当前滚动位置）
+        var offset: CGFloat = 0
+        for ch in 0..<totalChapterCount {
+            chapterOffsets[ch] = offset
+            offset += chapterHeights[ch] ?? bounds.height
+            mountedViews[ch]?.frame.origin.y = chapterOffsets[ch] ?? 0
+        }
+        chapterContentHeight = max(offset, bounds.height)
+        scrollView.contentSize = CGSize(width: bounds.width, height: chapterContentHeight)
     }
 
     func scrollToChapter(_ chapter: Int, page: Int, animated: Bool) {
