@@ -105,16 +105,46 @@ final class ReaderScrollContainer: UIView {
         pageViews.values.forEach { $0.removeFromSuperview() }
         pageViews.removeAll()
 
-        // 每页占满容器高度（和翻页模式一致的分页）
-        let h = bounds.height
-        pageHeight = h
-        contentView.frame = CGRect(x: 0, y: 0,
-                                   width: bounds.width,
-                                   height: h * CGFloat(max(1, layout.pageCount)))
+        let containerH = bounds.height
+        let insets = layout.metrics.insets
+        // 正文可视高度（去掉页眉页脚占位）
+        let contentH = max(1, containerH - insets.top - insets.bottom)
+
+        // 计算每页的实际高度（按行内容紧凑排布，消除页间空白）
+        var pageOffsets: [CGFloat] = []
+        var pageHeights: [CGFloat] = []
+        var offset: CGFloat = 0
+
+        for i in 0..<layout.pageCount {
+            let page = layout.pages[i]
+            var h: CGFloat
+            if page.firstLine < layout.lineTops.count && page.lastLine <= layout.lineTops.count && page.lastLine > page.firstLine {
+                // 用行位置计算真实高度
+                let topLine = page.firstLine
+                let botLine = page.lastLine - 1
+                let topY = layout.lineTops[topLine]
+                let botY = layout.lineTops[botLine]
+                // lineTops 是向下递减的（CoreText 坐标）
+                let used = max(1, topY - botY)
+                // 加上最后一行的高度
+                let lastLineH = layout.ascents[botLine] + layout.descents[botLine] + layout.leadings[botLine]
+                h = used + lastLineH + insets.top + insets.bottom
+            } else {
+                h = containerH
+            }
+            // 至少保证不小于原页高的一半，避免过碎
+            h = max(h, containerH * 0.3)
+            pageOffsets.append(offset)
+            pageHeights.append(h)
+            offset += h
+        }
+
+        pageHeight = containerH   // 保留原值用于页码计算
+        contentView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(offset, containerH))
         scrollView.contentSize = contentView.bounds.size
 
         for i in 0..<layout.pageCount {
-            let pv = ReaderPageView(frame: CGRect(x: 0, y: h * CGFloat(i), width: bounds.width, height: h))
+            let pv = ReaderPageView(frame: CGRect(x: 0, y: pageOffsets[i], width: bounds.width, height: pageHeights[i]))
             pv.layout = layout
             pv.pageIndex = i
             pv.theme = theme
@@ -129,21 +159,28 @@ final class ReaderScrollContainer: UIView {
             contentView.addSubview(pv)
             pageViews[i] = pv
         }
+        self.pageOffsets = pageOffsets
+        self.pageHeights = pageHeights
     }
+
 
     // MARK: - 滚动控制
 
     /// 当前页索引
     var currentPageIndex: Int {
-        guard pageHeight > 0 else { return 0 }
-        return Int(round(scrollView.contentOffset.y / pageHeight))
+        guard !pageOffsets.isEmpty else { return 0 }
+        let y = scrollView.contentOffset.y + bounds.height * 0.4
+        var result = 0
+        for i in 0..<pageOffsets.count where pageOffsets[i] <= y {
+            result = i
+        }
+        return result
     }
 
     func scrollToPage(_ page: Int, animated: Bool) {
-        guard pageHeight > 0 else { return }
-        let maxPage = max(0, (chapterLayout?.pageCount ?? 1) - 1)
-        let target = min(max(0, page), maxPage)
-        scrollView.setContentOffset(CGPoint(x: 0, y: pageHeight * CGFloat(target)), animated: animated)
+        guard !pageOffsets.isEmpty else { return }
+        let target = min(max(0, page), pageOffsets.count - 1)
+        scrollView.setContentOffset(CGPoint(x: 0, y: pageOffsets[target]), animated: animated)
     }
 
     /// 平滑滚动（自动阅读用）：按像素推进
@@ -185,8 +222,8 @@ final class ReaderScrollContainer: UIView {
 extension ReaderScrollContainer: UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard let layout = chapterLayout, pageHeight > 0 else { return }
-        let page = min(max(0, Int(round(scrollView.contentOffset.y / pageHeight))), max(0, layout.pageCount - 1))
+        guard let layout = chapterLayout, !pageOffsets.isEmpty else { return }
+        let page = currentPageIndex
         if page < layout.pages.count {
             onScroll?(layout.pages[page].firstLine)
         }
