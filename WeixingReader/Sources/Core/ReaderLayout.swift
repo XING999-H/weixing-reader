@@ -368,7 +368,7 @@ final class ReaderPageView: UIView {
         if showChapterTitle || showPageChapterTitle {
             // 章节名用与正文一致的字体，仅加粗、字号略大
             let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: settings.displayFont(size: settings.fontSize + 3),
+                .font: settings.fontFamily.displayFont(size: settings.fontSize + 3),
                 .foregroundColor: theme.text
             ]
             let titleRect = CGRect(x: insets.left, y: 24, width: bounds.width - insets.left - insets.right, height: 26)
