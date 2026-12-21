@@ -117,6 +117,8 @@ final class ReaderViewController: UIViewController {
         // 支持后台播放：App 退到后台时继续朗读
         // 只有真正离开阅读页（被 pop 或 dismiss）才停止
         if isMovingFromParent || isBeingDismissed {
+            userStoppedTTS = true
+            stopTTSWatch()
             tts.stop()
             speakingRange = nil
         }
@@ -407,7 +409,10 @@ final class ReaderViewController: UIViewController {
 
     private func jumpToChapter(_ chapterIndex: Int, pageIndex: Int, continueTTS: Bool, autoContinue: Bool = false) {
         guard chapterIndex >= 0, chapterIndex < chapters.count,
-              let layout = layout(for: chapterIndex) else { return }
+              let layout = layout(for: chapterIndex) else {
+            AppLog.tts("[Jump] ABORT ch=\(chapterIndex) count=\(chapters.count) metrics=\(pageMetrics != nil)")
+            return
+        }
         let target = ReaderPageLocation(chapterIndex: chapterIndex,
                                         pageIndex: min(max(pageIndex, 0), layout.pageCount - 1))
         currentLocation = target
@@ -1176,12 +1181,14 @@ final class ReaderViewController: UIViewController {
     /// 统一的听书启动入口：朗读当前章节 + 应用语速与音色
     private func startSpeaking(chapterIndex: Int, from offset: Int) {
         guard chapterIndex >= 0, chapterIndex < chapters.count else { return }
+        userStoppedTTS = false
         activateAudioSession()
         tts.speak(chapterText: chapters[chapterIndex].text,
                   from: offset,
                   rate: settings.speechRate,
                   voiceID: settings.speechVoice)
-
+        // 启动兜底监测（防止 onChapterFinished 回调失效）
+        startTTSWatch()
     }
 
     /// 听书面板：语速 / 音色
@@ -1217,6 +1224,9 @@ final class ReaderViewController: UIViewController {
         panel.onClose = { [weak self] in
             guard let self = self else { return }
             self.activeTTSPanel = nil
+            self.userStoppedTTS = true
+            self.stopTTSWatch()
+            self.stopTTSProgressTimer()
             self.stopTTSProgressTimer()
             // 收起面板：朗读继续，悬浮按钮显示暂停态
         }
@@ -1224,6 +1234,9 @@ final class ReaderViewController: UIViewController {
         panel.onStopListening = { [weak self] in
             guard let self = self else { return }
             self.activeTTSPanel = nil
+            self.userStoppedTTS = true
+            self.stopTTSWatch()
+            self.stopTTSProgressTimer()
             self.stopTTSProgressTimer()
             self.tts.stop()
             self.speakingRange = nil
@@ -1367,6 +1380,12 @@ final class ReaderViewController: UIViewController {
     }
     /// 面板进度刷新定时器
     private var ttsProgressTimer: Timer?
+    /// 听书完成监测定时器（兜底：回调失效时也能自动续章）
+    private var ttsWatchTimer: Timer?
+    /// 上一次检测到的朗读状态
+    private var lastTTSPlaying = false
+    /// 用户是否主动停止了朗读（主动停止不续读）
+    private var userStoppedTTS = false
 
     private func startTTSProgressTimer() {
         ttsProgressTimer?.invalidate()
@@ -1379,6 +1398,46 @@ final class ReaderViewController: UIViewController {
             }
             panel.updateProgress()
         }
+    }
+
+    // MARK: - 听书完成监测（兜底续章）
+
+    private func startTTSWatch() {
+        ttsWatchTimer?.invalidate()
+        lastTTSPlaying = tts.isSpeaking
+        ttsWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            let nowPlaying = self.tts.isSpeaking || self.tts.isPaused
+            // 从"在朗读"变成"不在朗读" → 本章读完
+            if self.lastTTSPlaying && !nowPlaying && !self.userStoppedTTS {
+                AppLog.tts("[Watch] TTS stopped: \(self.lastTTSPlaying) -> \(nowPlaying), auto-continue")
+                self.autoContinueToNextChapter()
+            }
+            self.lastTTSPlaying = nowPlaying
+        }
+    }
+
+    private func stopTTSWatch() {
+        ttsWatchTimer?.invalidate()
+        ttsWatchTimer = nil
+        lastTTSPlaying = false
+    }
+
+    /// 兜底续章：不依赖 onChapterFinished 回调
+    private func autoContinueToNextChapter() {
+        guard !userStoppedTTS else { return }
+        let cur = currentLocation.chapterIndex
+        let next = cur + 1
+        AppLog.tts("[Watch] autoContinue cur=\(cur) next=\(next) total=\(chapters.count)")
+        guard next < chapters.count else {
+            AppLog.tts("[Watch] end of book")
+            stopTTSWatch()
+            speakingRange = nil
+            hideTTSBar()
+            showToast("本书已朗读完")
+            return
+        }
+        jumpToChapter(next, pageIndex: 0, continueTTS: true, autoContinue: true)
     }
 
     private func stopTTSProgressTimer() {
@@ -1411,10 +1470,15 @@ final class ReaderViewController: UIViewController {
     }
 
     private func handleTTSChapterFinished() {
-        let nextChapter = currentLocation.chapterIndex + 1
+        let cur = currentLocation.chapterIndex
+        AppLog.tts("[Chapter] finished, cur=\(cur) total=\(chapters.count)")
+        let nextChapter = cur + 1
         if nextChapter < chapters.count {
+            AppLog.tts("[Chapter] -> jump to \(nextChapter)")
             jumpToChapter(nextChapter, pageIndex: 0, continueTTS: true, autoContinue: true)
+            AppLog.tts("[Chapter] after jump: loc=\(currentLocation.chapterIndex) speaking=\(tts.isSpeaking) engine=\(tts.currentEngine)")
         } else {
+            AppLog.tts("[Chapter] end of book")
             tts.stop()
             speakingRange = nil
             hideTTSBar()
@@ -1436,6 +1500,8 @@ final class ReaderViewController: UIViewController {
     }
 
     @objc private func handleTTSStop() {
+        userStoppedTTS = true
+        stopTTSWatch()
         tts.stop()
         speakingRange = nil
         hideTTSBar()

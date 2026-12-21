@@ -404,7 +404,11 @@ final class RemoteTTS: NSObject {
     }
 
     private func finishAll() {
-        guard isPlaying || currentIndex < sentences.count else { return }
+        AppLog.tts("[TTS] finishAll called isPlaying=\(isPlaying) currentIndex=\(currentIndex) count=\(sentences.count) hasCallback=\(onFinished != nil)")
+        guard isPlaying || currentIndex < sentences.count else {
+            AppLog.tts("[TTS] finishAll guard blocked")
+            return
+        }
         isPlaying = false
         AppLog.tts("[TTS] finished all sentences")
         onFinished?()
@@ -468,6 +472,7 @@ extension RemoteTTS: AVAudioPlayerDelegate {
         isPlaying = false
         let mySession = session
         let next = currentIndex + 1
+        AppLog.tts("[TTS] didFinishPlaying next=\(next)/\(sentences.count) ")
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.session == mySession else { return }
             if next < self.sentences.count {
