@@ -229,6 +229,14 @@ final class RemoteTTS: NSObject {
         var probe = URLRequest(url: probeURL)
         probe.timeoutInterval = 12.0
         probe.cachePolicy = .reloadIgnoringLocalCacheData
+
+        // 关键优化：探测请求与首句音频请求并行发出，
+        // 不再串行等待探测完成，首字出声可省掉一次网络往返。
+        if probeAttempt == 1 {
+            prefetchWindow(from: 0)
+            requestAudio(at: 0)
+        }
+
         URLSession.shared.dataTask(with: probe) { [weak self] data, response, error in
             guard let self = self, self.session == mySession else { return }
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
@@ -236,7 +244,6 @@ final class RemoteTTS: NSObject {
             let ms = Int(Date().timeIntervalSince(probeStart) * 1000)
             AppLog.tts("[TTS] probe attempt=\(self.probeAttempt)/\(self.probeMaxAttempts) status=\(status) ms=\(ms) ok=\(ok) err=\(error?.localizedDescription ?? "-")")
             if !ok && self.probeAttempt < self.probeMaxAttempts {
-                // 重试
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                     guard self.session == mySession else { return }
                     self.runProbe(mySession: mySession, probeStart: Date())
@@ -252,17 +259,12 @@ final class RemoteTTS: NSObject {
                     self.onFallback?()
                     return
                 }
+                // 首句音频已在并行请求中，这里只补充其余预取
                 self.prefetchWindow(from: 0)
-                self.requestAndPlay(index: 0, mySession: mySession)
             }
         }.resume()
     }
 
-    /// 三批缓冲预取（按字符数动态分批，每批约 1200 字）
-    /// - 批 1（当前）：正在播放的句子所在批，剩余句子立刻补齐
-    /// - 批 2（预备）：下一批，提前全部合成
-    /// - 批 3（预预备）：再下一批，待批 2 就绪过半后开始
-    /// 启动补货定时器（每 2 秒检查一次三批缓冲是否填满）
     private func startRefillTimer() {
         refillTimer?.invalidate()
         refillTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in

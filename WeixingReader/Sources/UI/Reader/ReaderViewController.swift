@@ -405,7 +405,7 @@ final class ReaderViewController: UIViewController {
         }
     }
 
-    private func jumpToChapter(_ chapterIndex: Int, pageIndex: Int, continueTTS: Bool) {
+    private func jumpToChapter(_ chapterIndex: Int, pageIndex: Int, continueTTS: Bool, autoContinue: Bool = false) {
         guard chapterIndex >= 0, chapterIndex < chapters.count,
               let layout = layout(for: chapterIndex) else { return }
         let target = ReaderPageLocation(chapterIndex: chapterIndex,
@@ -418,7 +418,7 @@ final class ReaderViewController: UIViewController {
             updateBarsContent()
             saveProgress()
             refreshVisiblePages()
-            if continueTTS, tts.isSpeaking || tts.isPaused {
+            if continueTTS, autoContinue || tts.isSpeaking || tts.isPaused {
                 startSpeaking(chapterIndex: chapterIndex, from: 0)
             }
             return
@@ -433,7 +433,7 @@ final class ReaderViewController: UIViewController {
         saveProgress()
         refreshVisiblePages()
         prefetchNeighbors()
-        if continueTTS, tts.isSpeaking || tts.isPaused {
+        if continueTTS, autoContinue || tts.isSpeaking || tts.isPaused {
             startSpeaking(chapterIndex: chapterIndex, from: 0)
         }
     }
@@ -1413,7 +1413,7 @@ final class ReaderViewController: UIViewController {
     private func handleTTSChapterFinished() {
         let nextChapter = currentLocation.chapterIndex + 1
         if nextChapter < chapters.count {
-            jumpToChapter(nextChapter, pageIndex: 0, continueTTS: true)
+            jumpToChapter(nextChapter, pageIndex: 0, continueTTS: true, autoContinue: true)
         } else {
             tts.stop()
             speakingRange = nil
