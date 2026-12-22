@@ -525,6 +525,9 @@ final class ReaderViewController: UIViewController {
 
     private func setBarsVisible(_ visible: Bool) {
         barsVisible = visible
+        // 关键：隐藏时同时禁用交互，避免透明工具栏拦截触摸
+        topBar.isUserInteractionEnabled = visible
+        bottomBar.isUserInteractionEnabled = visible
         UIView.animate(withDuration: 0.2) {
             self.topBar.alpha = visible ? 1 : 0
             self.bottomBar.alpha = visible ? 1 : 0

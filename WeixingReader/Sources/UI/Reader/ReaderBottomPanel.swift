@@ -23,6 +23,37 @@ class ReaderBottomPanel: UIView {
     private var toolButtons: [ReaderToolButton] = []
 
     static let toolBarHeight: CGFloat = 52
+
+    // MARK: - 下滑关闭
+
+    private var dragStartY: CGFloat = 0
+
+    @objc private func handleDragDown(_ g: UIPanGestureRecognizer) {
+        let translation = g.translation(in: self).y
+        switch g.state {
+        case .began:
+            dragStartY = transform.ty
+        case .changed:
+            let t = max(0, dragStartY + translation)
+            transform = CGAffineTransform(translationX: 0, y: t)
+            alpha = max(0.5, 1 - t / 400)
+        case .ended, .cancelled:
+            let shouldClose = translation > 60
+            if shouldClose {
+                onClose?()
+            }
+            UIView.animate(withDuration: 0.2) {
+                self.transform = .identity
+                self.alpha = 1
+            }
+        default:
+            break
+        }
+    }
+
+    @objc private func handleDragDownTap() {
+        onClose?()
+    }
     static let dragHeight: CGFloat = 22
 
     override init(frame: CGRect) {
@@ -51,6 +82,13 @@ class ReaderBottomPanel: UIView {
         // 底部工具栏
         bottomBar.backgroundColor = .clear
         addSubview(bottomBar)
+
+        // 下滑关闭手势（拖拽条区域）
+        let dragPan = UIPanGestureRecognizer(target: self, action: #selector(handleDragDown(_:)))
+        dragIndicator.isUserInteractionEnabled = true
+        dragIndicator.addGestureRecognizer(dragPan)
+        let dragTap = UITapGestureRecognizer(target: self, action: #selector(handleDragDownTap))
+        dragIndicator.addGestureRecognizer(dragTap)
 
         let tools: [(String, String, Selector)] = [
             ("list.bullet", "目录", #selector(handleToolCatalog)),
