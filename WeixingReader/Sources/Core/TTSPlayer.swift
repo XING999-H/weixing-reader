@@ -32,6 +32,17 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     /// 兼容旧属性名
     var usingSystemVoice: Bool { currentEngine == .system }
 
+    /// 当前是否在用在线引擎
+    static var isRemoteEngine: Bool {
+        active?.currentEngine == .remote
+    }
+
+    /// 是否已读到当前章节最后一句（用于续章判断）
+    var isAtLastSentenceSafe: Bool {
+        guard currentEngine == .remote else { return false }
+        return RemoteTTS.shared.isAtLastSentence
+    }
+
     /// 引擎变化回调（UI 可据此显示当前音源）
     var onEngineChanged: ((Engine) -> Void)?
 

@@ -1408,21 +1408,30 @@ final class ReaderViewController: UIViewController {
         ttsWatchTimer?.invalidate()
         lastTTSPlaying = tts.isSpeaking
         idleTickCount = 0
+        lastSentenceTick = 0
         ttsWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             guard !self.userStoppedTTS else { return }
 
+            // 兜底 1：delegate 丢失导致 isPlaying 卡在 true
+            // 直接查 AVAudioPlayer，若已停但状态还是播放中，强制收尾
+            if TTSPlayer.isRemoteEngine {
+                RemoteTTS.shared.forceFinishIfNeeded()
+            }
+
             let nowPlaying = self.tts.isSpeaking || self.tts.isPaused
             if nowPlaying {
-                // 还在播（含句子间隙），重置空闲计数
                 self.idleTickCount = 0
                 self.lastTTSPlaying = true
+                self.lastSentenceTick = 0
                 return
             }
-            // 不在播放：连续 4 次（约 2 秒）都空闲才算本章读完
+
+            // 兜底 2：已在最后一句话且静音超时 → 直接续章
             self.idleTickCount += 1
-            if self.lastTTSPlaying && self.idleTickCount >= 4 {
-                AppLog.tts("[Watch] idle \(self.idleTickCount) ticks -> autoContinue (cur=\(self.currentLocation.chapterIndex))")
+            let threshold = self.tts.isAtLastSentenceSafe ? 4 : 12
+            if self.lastTTSPlaying && self.idleTickCount >= threshold {
+                AppLog.tts("[Watch] idle \(self.idleTickCount) >= \(threshold) -> autoContinue (cur=\(self.currentLocation.chapterIndex))")
                 self.idleTickCount = 0
                 self.lastTTSPlaying = false
                 self.autoContinueToNextChapter()

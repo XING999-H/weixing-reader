@@ -479,6 +479,29 @@ final class RemoteTTS: NSObject {
     }
 
     var playing: Bool { isPlaying }
+
+    /// 真实播放状态：直接查 AVAudioPlayer，不依赖 delegate 回调是否触发
+    /// 用于兜底判断"最后一句是否真的播完了"
+    var actuallyPlaying: Bool {
+        if let p = player {
+            return p.isPlaying
+        }
+        // 还没有 player 但已经标记在播放 → 正在请求中
+        return isPlaying && currentIndex < sentences.count
+    }
+
+    /// 是否已读到本章最后一句话
+    var isAtLastSentence: Bool {
+        guard !sentences.isEmpty else { return false }
+        return currentIndex >= sentences.count - 1
+    }
+
+    /// 强制收尾：当 delegate 回调丢失时，由外部调用把本章标记为读完
+    func forceFinishIfNeeded() {
+        guard isPlaying, let p = player, !p.isPlaying else { return }
+        AppLog.tts("[TTS] forceFinish (delegate lost) index=\(currentIndex)/\(sentences.count)")
+        finishAll()
+    }
 }
 
 extension RemoteTTS: AVAudioPlayerDelegate {
