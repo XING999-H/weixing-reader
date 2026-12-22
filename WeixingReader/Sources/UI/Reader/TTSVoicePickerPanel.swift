@@ -24,11 +24,14 @@ final class TTSVoicePickerPanel: UIViewController {
     }
 
     private func buildSections() {
-        // 主推：微信读书 4 音色
-        let primary = TTSPlayer.primaryVoices.map { ($0.id, $0.name) }
-        // 更多音色
-        let extra = TTSPlayer.extraVoices.map { ($0.id, $0.name) }
-        sections = [("微信读书 AI 音色", primary), ("更多热门音色", extra)]
+        var result: [(String, [(String, String)])] = []
+        // 主推：微信读书 4 音色（已做情感调优）
+        result.append(("微信读书 AI 音色", TTSPlayer.primaryVoices.map { ($0.id, $0.name) }))
+        // 按语种分组
+        for group in TTSPlayer.voiceGroups {
+            result.append((group.title, group.voices.map { ($0.id, $0.name) }))
+        }
+        sections = result
     }
 
     override func viewDidLoad() {

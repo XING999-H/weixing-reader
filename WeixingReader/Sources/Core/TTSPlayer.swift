@@ -118,7 +118,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
     // MARK: - 音色列表
 
-    /// 微信读书 4 个主推音色
+    /// 微信读书 4 个主推音色（已做情感调优）
     static let primaryVoices: [(id: String, name: String)] = [
         ("ai_female_2025a", "AI女声 2025A"),
         ("ai_female_2025b", "AI女声 2025B"),
@@ -126,23 +126,39 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         ("ai_male_2025b", "AI男生 2025B")
     ]
 
-    /// 更多热门音色（与服务端一致）
-    static let extraVoices: [(id: String, name: String)] = [
-        ("xiaoxiao", "晓晓·温暖女声"),
-        ("xiaoyi", "晓伊·活泼女声"),
-        ("yunxi", "云希·阳光男声"),
-        ("yunyang", "云扬·播音男声"),
-        ("yunxia", "云夏·少年音"),
-        ("yunjian", "云健·浑厚男声"),
-        ("xiaobei", "晓北·东北话"),
-        ("xiaoni", "晓妮·陕西话"),
-        ("hiugaai", "曉佳·粤语女声"),
-        ("hiumaan", "曉曼·粤语女声"),
-        ("wanlung", "雲龍·粤语男声"),
-        ("hsiaochen", "曉臻·台湾女声"),
-        ("hsiaoyu", "曉雨·台湾女声"),
-        ("yunjhe", "雲哲·台湾男声")
+    /// 音色分组（与服务端 v6 一致）
+    static let voiceGroups: [(title: String, voices: [(id: String, name: String)])] = [
+        ("普通话·女声", [
+            ("xiaoxiao", "晓晓·温暖"),
+            ("xiaoyi", "晓伊·活泼"),
+            ("xiaoxuan", "晓萱·清甜")
+        ]),
+        ("普通话·男声", [
+            ("yunxi", "云希·阳光"),
+            ("yunyang", "云扬·播音"),
+            ("yunxia", "云夏·少年"),
+            ("yunjian", "云健·浑厚")
+        ]),
+        ("方言", [
+            ("xiaobei", "晓北·东北话"),
+            ("xiaoni", "晓妮·陕西话")
+        ]),
+        ("粤语", [
+            ("hiugaai", "曉佳·粤语女"),
+            ("hiumaan", "曉曼·粤语女"),
+            ("wanlung", "雲龍·粤语男")
+        ]),
+        ("台湾腔", [
+            ("hsiaochen", "曉臻·台湾女"),
+            ("hsiaoyu", "曉雨·台湾女"),
+            ("yunjhe", "雲哲·台湾男")
+        ])
     ]
+
+    /// 更多热门音色（扁平列表，兼容旧调用）
+    static var extraVoices: [(id: String, name: String)] {
+        voiceGroups.flatMap { $0.voices }
+    }
 
     /// 全部音色
     static var allVoices: [(id: String, name: String)] {
