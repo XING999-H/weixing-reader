@@ -317,7 +317,7 @@ final class TTSSettingsPanel: UIViewController {
             pop.sourceView = collectButton
             pop.sourceRect = collectButton.bounds
         }
-        window?.rootViewController?.present(sheet, animated: true)
+        present(sheet, animated: true)
     }
 
     private func rateText() -> String {
