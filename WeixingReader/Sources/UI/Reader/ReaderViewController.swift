@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import MediaPlayer
 
 final class ReaderViewController: UIViewController {
 
@@ -390,6 +391,8 @@ final class ReaderViewController: UIViewController {
     }
 
     private func turnPage(forward: Bool) {
+        // 翻页触感反馈（轻微）
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         guard let pvc = pageViewController,
               let current = pvc.viewControllers?.first as? ReaderPageViewController else { return }
         let target = forward ? pageAfter(current.location) : pageBefore(current.location)
@@ -1164,7 +1167,78 @@ final class ReaderViewController: UIViewController {
         tts.onStateChanged = { [weak self] playing in
             self?.updateTTSBar(playing: playing)
             self?.updateFloatingButton()
+            self?.updateNowPlaying()
         }
+    }
+
+    // MARK: - 锁屏控制（远程命令）
+
+    /// 启用锁屏界面控制：播放/暂停/上一章/下一章
+    private func setupRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+
+        center.playCommand.isEnabled = true
+        center.playCommand.addTarget { [weak self] _ in
+            self?.tts.resume()
+            return .success
+        }
+
+        center.pauseCommand.isEnabled = true
+        center.pauseCommand.addTarget { [weak self] _ in
+            self?.tts.pause()
+            return .success
+        }
+
+        center.togglePlayPauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            if let self = self, self.tts.isPaused {
+                self.tts.resume()
+            } else {
+                self?.tts.pause()
+            }
+            return .success
+        }
+
+        center.nextTrackCommand.isEnabled = true
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let next = self.currentLocation.chapterIndex + 1
+                if next < self.chapters.count {
+                    self.jumpToChapter(next, pageIndex: 0, continueTTS: true, autoContinue: true)
+                }
+            }
+            return .success
+        }
+
+        center.previousTrackCommand.isEnabled = true
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let prev = self.currentLocation.chapterIndex - 1
+                if prev >= 0 {
+                    self.jumpToChapter(prev, pageIndex: 0, continueTTS: true, autoContinue: true)
+                }
+            }
+            return .success
+        }
+    }
+
+    /// 更新锁屏显示信息
+    private func updateNowPlaying() {
+        let chapterIndex = currentLocation.chapterIndex
+        guard chapterIndex >= 0, chapterIndex < chapters.count else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: book.title,
+            MPMediaItemPropertyArtist: chapters[chapterIndex].title,
+            MPNowPlayingInfoPropertyPlaybackRate: (tts.isSpeaking && !tts.isPaused) ? 1.0 : 0.0
+        ]
+        if let r = speakingRange, let ch = currentChapterLengthSafe, ch > 0 {
+            let frac = min(1, max(0, Double(r.location) / (Double(ch) * 0.22)))
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = frac * Double(ch) * 0.22
+            info[MPMediaItemPropertyPlaybackDuration] = Double(ch) * 0.22
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     private func activateAudioSession() {
@@ -1182,13 +1256,18 @@ final class ReaderViewController: UIViewController {
     private func startSpeaking(chapterIndex: Int, from offset: Int) {
         guard chapterIndex >= 0, chapterIndex < chapters.count else { return }
         userStoppedTTS = false
+        // 听书时保持屏幕常亮
+        UIApplication.shared.isIdleTimerDisabled = true
         activateAudioSession()
+        setupRemoteCommands()
         tts.speak(chapterText: chapters[chapterIndex].text,
                   from: offset,
                   rate: settings.speechRate,
                   voiceID: settings.speechVoice,
                   style: settings.speechStyle,
                   nextChapterText: (chapterIndex + 1 < chapters.count) ? chapters[chapterIndex + 1].text : nil)
+        // 轻触感 + 提示
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         // 启动兜底监测（防止 onChapterFinished 回调失效）
         startTTSWatch()
     }
@@ -1395,13 +1474,22 @@ final class ReaderViewController: UIViewController {
         ttsProgressTimer?.invalidate()
         ttsProgressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self = self, let panel = self.activeTTSPanel else { return }
-            let total = panel.totalTime
-            guard total > 0 else { return }
-            if self.tts.isSpeaking && !self.tts.isPaused {
-                panel.currentTime = min(total, panel.currentTime + 0.5 * Double(self.settings.speechRate))
+            // 按实际朗读的字符位置计算进度（更准确）
+            if let r = self.speakingRange, let ch = self.currentChapterLengthSafe, ch > 0 {
+                let frac = min(1, max(0, Double(r.location) / (Double(ch) * 0.22)))
+                panel.currentTime = min(panel.totalTime, frac * panel.totalTime)
+            } else if self.tts.isSpeaking && !self.tts.isPaused {
+                panel.currentTime = min(panel.totalTime, panel.currentTime + 0.5 * Double(self.settings.speechRate))
             }
             panel.updateProgress()
         }
+    }
+
+    /// 当前章节的字符数（安全读取）
+    private var currentChapterLengthSafe: Int? {
+        let i = currentLocation.chapterIndex
+        guard i >= 0, i < chapters.count else { return nil }
+        return chapters[i].text.count
     }
 
     // MARK: - 听书完成监测（兜底续章）
@@ -1548,6 +1636,7 @@ final class ReaderViewController: UIViewController {
     @objc private func handleTTSStop() {
         userStoppedTTS = true
         stopTTSWatch()
+        UIApplication.shared.isIdleTimerDisabled = false
         tts.stop()
         speakingRange = nil
         hideTTSBar()
