@@ -1437,13 +1437,7 @@ final class ReaderViewController: UIViewController {
         idleTickCount = 0
     }
 
-    private func stopTTSWatch() {
-        ttsWatchTimer?.invalidate()
-        ttsWatchTimer = nil
-        lastTTSPlaying = false
-    }
 
-    /// 兜底续章：不依赖 onChapterFinished 回调
     /// 兜底续章：直接用章节文本启动朗读，不依赖布局是否已构建
     private func autoContinueToNextChapter() {
         guard !userStoppedTTS else { return }
