@@ -98,8 +98,8 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
         // 全局参数只设置一次
         RemoteTTS.shared.prefetchDepth = 5
-        RemoteTTS.shared.requestTimeout = 20
-        RemoteTTS.shared.maxRetries = 2
+        RemoteTTS.shared.requestTimeout = 25
+        RemoteTTS.shared.maxRetries = 3
 
         // 回退回调：只有活跃实例才响应，避免换书后旧实例抢事件
         RemoteTTS.shared.onFallback = { [weak self] in

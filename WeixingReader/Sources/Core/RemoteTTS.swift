@@ -45,10 +45,10 @@ final class RemoteTTS: NSObject {
     /// 已预取到的最远句子索引（避免重复扫描）
     private var prefetchedUpTo: Int = -1
     /// 最大并发合成数（避免一次发出几十个请求）
-    private let maxConcurrentRequests: Int = 6
+    private let maxConcurrentRequests: Int = 4
     /// 补货定时器：定期检查三批缓冲是否填满
     private var refillTimer: Timer?
-    var requestTimeout: TimeInterval = 20
+    var requestTimeout: TimeInterval = 25
     var maxRetries: Int = 2
     /// 是否启用动态音调起伏（让朗读更有感情）
     var expressivePitchEnabled: Bool = true
@@ -336,10 +336,11 @@ final class RemoteTTS: NSObject {
     /// 后台预取下一章（最多保留 60 句 ≈ 一章开头部分）
     private func prefetchNextChapter(voiceID: String, speed: Float) {
         guard nextChapterPrefetching, !nextChapterSentences.isEmpty else { return }
-        let limit = min(60, nextChapterSentences.count)
+        // 只预取下一章前 30 句（约 1-1.5 分钟），减少服务器压力
+        let limit = min(30, nextChapterSentences.count)
         var launched = 0
         for i in 0..<limit where nextChapterCache[i] == nil && !nextChapterInflight.contains(i) {
-            if launched >= 8 || nextChapterInflight.count >= 8 { break }
+            if launched >= 3 || nextChapterInflight.count >= 3 { break }
             launchNextChapterRequest(index: i, voiceID: voiceID, speed: speed)
             launched += 1
         }
