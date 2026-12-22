@@ -212,6 +212,15 @@ final class RemoteTTS: NSObject {
                 cache = nextChapterCache
                 retryCount.removeAll()
                 AppLog.tts("[TTS] reused \(cache.count) prefetched audio chunks")
+                // 检查前 3 句是否都在（保证开场无延迟）
+                var headMissing = 0
+                for i in 0..<min(3, sentences.count) where cache[i] == nil { headMissing += 1 }
+                if headMissing > 0 {
+                    AppLog.tts("[TTS] head missing \(headMissing) sentences, prefetch now")
+                    for i in 0..<min(3, sentences.count) where cache[i] == nil {
+                        requestAudio(at: i)
+                    }
+                }
             }
             nextChapterCache.removeAll()
             nextChapterInflight.removeAll()
@@ -406,12 +415,28 @@ final class RemoteTTS: NSObject {
         guard total > 0 else { return true }
         return Double(ready) >= Double(total) * 0.5
     }
-    private func requestAudio(at index: Int) {
+    /// 备用音色：主音色失败时切换到同语种的其他音色
+    private func backupVoice(for voice: String) -> String {
+        let map: [String: String] = [
+            "ai_female_2025a": "xiaoxiao",
+            "ai_female_2025b": "xiaoyi",
+            "ai_male_2025a": "yunyang",
+            "ai_male_2025b": "yunxi",
+            "xiaoxiao": "ai_female_2025a",
+            "xiaoyi": "xiaoxuan",
+            "yunyang": "ai_male_2025a",
+            "yunxi": "ai_male_2025b"
+        ]
+        return map[voice] ?? ""
+    }
+
+    private func requestAudio(at index: Int, voiceOverride: String? = nil) {
         guard index >= 0, index < sentences.count, session > 0 else { return }
         let mySession = session
         // 每句按内容做音调起伏，避免整章平淡
         let pitchOffset = expressivePitchEnabled ? dynamicPitch(for: sentences[index], index: index) : 0
-        guard let url = makeURL(text: sentences[index], voice: sessionVoice, speed: sessionSpeed, pitch: pitchOffset) else { return }
+        let effectiveVoice = voiceOverride ?? sessionVoice
+        guard let url = makeURL(text: sentences[index], voice: effectiveVoice, speed: sessionSpeed, pitch: pitchOffset) else { return }
 
         inflight.insert(index)
         var request = URLRequest(url: url)
@@ -446,6 +471,15 @@ final class RemoteTTS: NSObject {
                         let delay = Double(tries) * 0.8
                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                             guard self.session == mySession else { return }
+                            // 最后一次重试时换备用音色（避免同一音色连续失败）
+                            if tries == self.maxRetries {
+                                let backup = self.backupVoice(for: self.sessionVoice)
+                                if !backup.isEmpty {
+                                    AppLog.tts("[TTS] retry[\(index)] with backup voice=\(backup)")
+                                    self.requestAudio(at: index, voiceOverride: backup)
+                                    return
+                                }
+                            }
                             self.requestAudio(at: index)
                         }
                     } else {
