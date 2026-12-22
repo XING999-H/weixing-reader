@@ -205,6 +205,19 @@ final class RemoteTTS: NSObject {
         sessionSpeed = speed
         currentIndex = 0
         sentenceBatch = buildBatchIndex()
+        // 导入预取好的下一章音频（跨章无缝）
+        if !nextChapterCache.isEmpty, !nextChapterSentences.isEmpty {
+            let matched = nextChapterSentences.count == sentences.count
+            if matched {
+                cache = nextChapterCache
+                retryCount.removeAll()
+                AppLog.tts("[TTS] reused \(cache.count) prefetched audio chunks")
+            }
+            nextChapterCache.removeAll()
+            nextChapterInflight.removeAll()
+            nextChapterSentences = []
+            nextChapterPrefetching = false
+        }
         startRefillTimer()
         self.onFinished = onFinished
 
@@ -275,6 +288,88 @@ final class RemoteTTS: NSObject {
             guard idx < self.sentences.count else { return }
             self.prefetchWindow(from: idx)
         }
+    }
+
+    // MARK: - 跨章预取（解决章节切换时降级成机械音）
+
+    /// 下一章文本（由外部注入）
+    private var nextChapterText: String?
+    /// 下一章已预取的音频：sentences[i] = 第 i 句，data[i] = 音频
+    private var nextChapterSentences: [String] = []
+    private var nextChapterOffsets: [Int] = []
+    private var nextChapterLengths: [Int] = []
+    private var nextChapterCache: [Int: Data] = [:]
+    private var nextChapterInflight: Set<Int> = []
+    private var nextChapterPrefetching = false
+
+    /// 注入下一章文本并开始后台预取
+    func prepareNextChapter(_ text: String?, voiceID: String, speed: Float) {
+        nextChapterText = text
+        nextChapterCache.removeAll()
+        nextChapterInflight.removeAll()
+        nextChapterSentences = []
+        nextChapterOffsets = []
+        nextChapterLengths = []
+        guard let text = text, !text.isEmpty else {
+            nextChapterPrefetching = false
+            return
+        }
+        let parsed = RemoteTTS.splitSentencesWithRanges(text)
+        nextChapterSentences = parsed.sentences
+        nextChapterOffsets = parsed.offsets
+        nextChapterLengths = parsed.lengths
+        nextChapterPrefetching = true
+        AppLog.tts("[TTS] prepareNextChapter sentences=\(nextChapterSentences.count)")
+        prefetchNextChapter(voiceID: voiceID, speed: speed)
+    }
+
+    /// 取下章已缓存的音频（若有）
+    func cachedNextChapterAudio(at index: Int) -> Data? {
+        nextChapterCache[index]
+    }
+
+    /// 取下一章的句子信息
+    var nextChapterSentenceInfo: (sentences: [String], offsets: [Int], lengths: [Int], cache: [Int: Data]) {
+        (nextChapterSentences, nextChapterOffsets, nextChapterLengths, nextChapterCache)
+    }
+
+    /// 后台预取下一章（最多保留 60 句 ≈ 一章开头部分）
+    private func prefetchNextChapter(voiceID: String, speed: Float) {
+        guard nextChapterPrefetching, !nextChapterSentences.isEmpty else { return }
+        let limit = min(60, nextChapterSentences.count)
+        var launched = 0
+        for i in 0..<limit where nextChapterCache[i] == nil && !nextChapterInflight.contains(i) {
+            if launched >= 8 || nextChapterInflight.count >= 8 { break }
+            launchNextChapterRequest(index: i, voiceID: voiceID, speed: speed)
+            launched += 1
+        }
+    }
+
+    private func launchNextChapterRequest(index: Int, voiceID: String, speed: Float) {
+        guard index >= 0, index < nextChapterSentences.count else { return }
+        let mySession = session
+        let pitchOffset = expressivePitchEnabled ? dynamicPitch(for: nextChapterSentences[index], index: index) : 0
+        guard let url = makeURL(text: nextChapterSentences[index], voice: voiceID, speed: speed, pitch: pitchOffset) else { return }
+        nextChapterInflight.insert(index)
+        var request = URLRequest(url: url)
+        request.timeoutInterval = requestTimeout
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            guard let self = self else { return }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let good = error == nil && status == 200 && (data?.count ?? 0) > 500
+            self.audioQueue.async {
+                guard self.session == mySession else { return }
+                self.nextChapterInflight.remove(index)
+                if good, let data = data {
+                    self.nextChapterCache[index] = data
+                }
+                // 继续补货
+                DispatchQueue.main.async {
+                    self.prefetchNextChapter(voiceID: voiceID, speed: speed)
+                }
+            }
+        }.resume()
     }
 
     private func prefetchWindow(from index: Int) {

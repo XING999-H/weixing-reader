@@ -237,7 +237,8 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
                from startOffset: Int,
                rate: Float = 1.0,
                voiceID: String? = nil,
-               style: SpeechStyle = .natural) {
+               style: SpeechStyle = .natural,
+               nextChapterText: String? = nil) {
         stop()
         let nsText = chapterText as NSString
         guard nsText.length > 0 else { return }
@@ -255,6 +256,8 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         RemoteTTS.shared.styleBasePitch = style.basePitch
         let effectiveRate = min(3.0, max(0.5, rate * style.rateFactor))
         AppLog.tts("[TTS] speak voice=\(currentVoiceID) rate=\(effectiveRate) style=\(style.displayName)")
+        // 预取下一章音频（跨章无缝）
+        RemoteTTS.shared.prepareNextChapter(nextChapterText, voiceID: currentVoiceID, speed: currentRate)
 
         // 1) 在线神经网络语音（先探测，不可达直接跳过）
         RemoteTTS.shared.isAvailable { [weak self] reachable in

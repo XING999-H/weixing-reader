@@ -1187,7 +1187,8 @@ final class ReaderViewController: UIViewController {
                   from: offset,
                   rate: settings.speechRate,
                   voiceID: settings.speechVoice,
-                  style: settings.speechStyle)
+                  style: settings.speechStyle,
+                  nextChapterText: (chapterIndex + 1 < chapters.count) ? chapters[chapterIndex + 1].text : nil)
         // 启动兜底监测（防止 onChapterFinished 回调失效）
         startTTSWatch()
     }
