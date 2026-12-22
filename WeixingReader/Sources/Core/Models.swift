@@ -245,7 +245,7 @@ enum SpeechStyle: String, Codable, CaseIterable {
         case .vivid:     return 2.0
         case .gentle:    return 0.6
         case .broadcast: return 0.8
-        case .story:     return 2.5
+        case .story:     return 0
         case .calm:      return 0.5
         }
     }
@@ -266,10 +266,10 @@ enum SpeechStyle: String, Codable, CaseIterable {
     var basePitch: Int {
         switch self {
         case .natural:   return 0
-        case .vivid:     return 3
-        case .gentle:    return 1
+        case .vivid:     return 0
+        case .gentle:    return 0
         case .broadcast: return -2
-        case .story:     return 2
+        case .story:     return 0
         case .calm:      return -5
         }
     }

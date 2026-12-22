@@ -452,35 +452,39 @@ final class RemoteTTS: NSObject {
     var stylePitchFactor: Double = 1.0
     var styleBasePitch: Int = 0
 
+    /// 根据句子内容计算音调偏移（制造抑扬顿挫）
+    /// 原则：**只降不升**，避免声音变尖；上限 +2Hz，下限 -6Hz
     private func dynamicPitch(for sentence: String, index: Int) -> Int {
         let s = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return 0 }
         var pitch = 0
+        // 句尾语气：只在轻微范围内调整
         if let last = s.last {
             switch last {
             case "？", "?":
-                pitch += 4
+                pitch += 1        // 疑问轻微上扬（不再 +4）
             case "！", "!":
-                pitch += 3
+                pitch += 1        // 感叹保持力度，但不尖锐
             case "…":
-                pitch -= 2
+                pitch -= 1        // 省略低回
             default:
                 break
             }
         }
-        if s.contains("“") || s.contains("”") || s.contains("\"") {
-            pitch += 2
-        }
+        // 对白：保持自然，不额外提高
+        // 长句沉稳、短句略降（避免短句发尖）
         let len = s.count
         if len > 45 {
-            pitch -= 1
+            pitch -= 2
         } else if len < 12 {
-            pitch += 1
+            pitch -= 1
         }
-        pitch += (index % 3) - 1
+        // 句间微差异：只在 -1 ~ 0 之间
+        pitch -= (index % 2)
         // 应用风格倍率 + 基础偏移
-        let scaled = Double(pitch) * stylePitchFactor + Double(styleBasePitch)
-        return max(-12, min(12, Int(scaled.rounded())))
+        let scaled = Double(pitch) * min(stylePitchFactor, 1.6) + Double(styleBasePitch)
+        // 关键：上限压到 +2，下限 -6，避免变尖
+        return max(-6, min(2, Int(scaled.rounded())))
     }
 
     // MARK: - 控制
