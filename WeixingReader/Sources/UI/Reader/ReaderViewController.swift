@@ -1384,6 +1384,8 @@ final class ReaderViewController: UIViewController {
     private var ttsWatchTimer: Timer?
     /// 上一次检测到的朗读状态
     private var lastTTSPlaying = false
+    /// 连续空闲计数（避免句子间隙误判）
+    private var idleTickCount = 0
     /// 用户是否主动停止了朗读（主动停止不续读）
     private var userStoppedTTS = false
 
@@ -1405,16 +1407,34 @@ final class ReaderViewController: UIViewController {
     private func startTTSWatch() {
         ttsWatchTimer?.invalidate()
         lastTTSPlaying = tts.isSpeaking
-        ttsWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
+        idleTickCount = 0
+        ttsWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
+            guard !self.userStoppedTTS else { return }
+
             let nowPlaying = self.tts.isSpeaking || self.tts.isPaused
-            // 从"在朗读"变成"不在朗读" → 本章读完
-            if self.lastTTSPlaying && !nowPlaying && !self.userStoppedTTS {
-                AppLog.tts("[Watch] TTS stopped: \(self.lastTTSPlaying) -> \(nowPlaying), auto-continue")
+            if nowPlaying {
+                // 还在播（含句子间隙），重置空闲计数
+                self.idleTickCount = 0
+                self.lastTTSPlaying = true
+                return
+            }
+            // 不在播放：连续 4 次（约 2 秒）都空闲才算本章读完
+            self.idleTickCount += 1
+            if self.lastTTSPlaying && self.idleTickCount >= 4 {
+                AppLog.tts("[Watch] idle \(self.idleTickCount) ticks -> autoContinue (cur=\(self.currentLocation.chapterIndex))")
+                self.idleTickCount = 0
+                self.lastTTSPlaying = false
                 self.autoContinueToNextChapter()
             }
-            self.lastTTSPlaying = nowPlaying
         }
+    }
+
+    private func stopTTSWatch() {
+        ttsWatchTimer?.invalidate()
+        ttsWatchTimer = nil
+        lastTTSPlaying = false
+        idleTickCount = 0
     }
 
     private func stopTTSWatch() {
@@ -1424,6 +1444,7 @@ final class ReaderViewController: UIViewController {
     }
 
     /// 兜底续章：不依赖 onChapterFinished 回调
+    /// 兜底续章：直接用章节文本启动朗读，不依赖布局是否已构建
     private func autoContinueToNextChapter() {
         guard !userStoppedTTS else { return }
         let cur = currentLocation.chapterIndex
@@ -1437,7 +1458,29 @@ final class ReaderViewController: UIViewController {
             showToast("本书已朗读完")
             return
         }
-        jumpToChapter(next, pageIndex: 0, continueTTS: true, autoContinue: true)
+
+        // 1. 更新位置（只做轻量同步，不强依赖 layout）
+        currentLocation = ReaderPageLocation(chapterIndex: next, pageIndex: 0)
+
+        // 2. 立刻开始朗读下一章（关键：不等待跳转/布局）
+        startSpeaking(chapterIndex: next, from: 0)
+        AppLog.tts("[Watch] startSpeaking next=\(next) speaking=\(tts.isSpeaking)")
+
+        // 3. 页面跳转放在朗读之后，避免任何 UI 异常打断朗读
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if let sc = self.scrollContainer {
+                sc.jumpToChapter(next, page: 0)
+            } else if let layout = self.layout(for: next) {
+                let target = ReaderPageLocation(chapterIndex: next, pageIndex: 0)
+                if let pageVC = self.makePageViewController(for: target), let pvc = self.pageViewController {
+                    pvc.setViewControllers([pageVC], direction: .forward, animated: true)
+                }
+                _ = layout
+            }
+            self.updateBarsContent()
+            self.saveProgress()
+        }
     }
 
     private func stopTTSProgressTimer() {
