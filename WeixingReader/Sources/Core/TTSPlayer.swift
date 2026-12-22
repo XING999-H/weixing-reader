@@ -115,6 +115,8 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
                 guard let self = self, self.isActive, self.currentEngine == .remote else { return }
                 let absolute = NSRange(location: self.baseOffset + range.location,
                                        length: range.length)
+                // 关键：实时记录朗读进度，降级/重读时从这里继续，而不是从章节开头
+                self.currentOffset = max(self.currentOffset, absolute.location)
                 self.onRange?(absolute)
             }
         }

@@ -1408,7 +1408,6 @@ final class ReaderViewController: UIViewController {
         ttsWatchTimer?.invalidate()
         lastTTSPlaying = tts.isSpeaking
         idleTickCount = 0
-        lastSentenceTick = 0
         ttsWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             guard !self.userStoppedTTS else { return }
@@ -1423,7 +1422,6 @@ final class ReaderViewController: UIViewController {
             if nowPlaying {
                 self.idleTickCount = 0
                 self.lastTTSPlaying = true
-                self.lastSentenceTick = 0
                 return
             }
 
