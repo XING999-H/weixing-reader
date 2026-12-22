@@ -50,6 +50,8 @@ final class RemoteTTS: NSObject {
     private var refillTimer: Timer?
     var requestTimeout: TimeInterval = 20
     var maxRetries: Int = 2
+    /// 是否启用动态音调起伏（让朗读更有感情）
+    var expressivePitchEnabled: Bool = true
 
     private let audioQueue = DispatchQueue(label: "com.weixing.remotetts.audio", qos: .userInteractive)
 
@@ -311,7 +313,9 @@ final class RemoteTTS: NSObject {
     private func requestAudio(at index: Int) {
         guard index >= 0, index < sentences.count, session > 0 else { return }
         let mySession = session
-        guard let url = makeURL(text: sentences[index], voice: sessionVoice, speed: sessionSpeed) else { return }
+        // 每句按内容做音调起伏，避免整章平淡
+        let pitchOffset = expressivePitchEnabled ? dynamicPitch(for: sentences[index], index: index) : 0
+        guard let url = makeURL(text: sentences[index], voice: sessionVoice, speed: sessionSpeed, pitch: pitchOffset) else { return }
 
         inflight.insert(index)
         var request = URLRequest(url: url)
@@ -429,14 +433,54 @@ final class RemoteTTS: NSObject {
         onFinished?()
     }
 
-    private func makeURL(text: String, voice: String, speed: Float) -> URL? {
+    private func makeURL(text: String, voice: String, speed: Float, pitch: Int = 0) -> URL? {
         var components = URLComponents(string: "\(baseURL)/tts")
-        components?.queryItems = [
+        var items: [URLQueryItem] = [
             URLQueryItem(name: "text", value: String(text.prefix(1200))),
             URLQueryItem(name: "voice", value: voice),
             URLQueryItem(name: "speed", value: String(format: "%.2f", speed))
         ]
+        if pitch != 0 {
+            items.append(URLQueryItem(name: "pitch", value: String(pitch)))
+        }
+        components?.queryItems = items
         return components?.url
+    }
+
+    /// 根据句子内容计算音调偏移（制造抑扬顿挫）
+    /// 当前朗读风格的起伏倍率与基础音调
+    var stylePitchFactor: Double = 1.0
+    var styleBasePitch: Int = 0
+
+    private func dynamicPitch(for sentence: String, index: Int) -> Int {
+        let s = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return 0 }
+        var pitch = 0
+        if let last = s.last {
+            switch last {
+            case "？", "?":
+                pitch += 4
+            case "！", "!":
+                pitch += 3
+            case "…":
+                pitch -= 2
+            default:
+                break
+            }
+        }
+        if s.contains("“") || s.contains("”") || s.contains("\"") {
+            pitch += 2
+        }
+        let len = s.count
+        if len > 45 {
+            pitch -= 1
+        } else if len < 12 {
+            pitch += 1
+        }
+        pitch += (index % 3) - 1
+        // 应用风格倍率 + 基础偏移
+        let scaled = Double(pitch) * stylePitchFactor + Double(styleBasePitch)
+        return max(-12, min(12, Int(scaled.rounded())))
     }
 
     // MARK: - 控制

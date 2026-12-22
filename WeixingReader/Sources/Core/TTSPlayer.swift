@@ -236,7 +236,8 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     func speak(chapterText: String,
                from startOffset: Int,
                rate: Float = 1.0,
-               voiceID: String? = nil) {
+               voiceID: String? = nil,
+               style: SpeechStyle = .natural) {
         stop()
         let nsText = chapterText as NSString
         guard nsText.length > 0 else { return }
@@ -248,8 +249,12 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         currentText = chapterText
         currentOffset = offset
         currentVoiceID = voiceID ?? TTSPlayer.defaultVoiceID
-        currentRate = rate
-        AppLog.tts("[TTS] speak voice=\(currentVoiceID) rate=\(rate)")
+        currentRate = min(3.0, max(0.5, rate * style.rateFactor))
+        // 应用朗读风格
+        RemoteTTS.shared.stylePitchFactor = style.pitchFactor
+        RemoteTTS.shared.styleBasePitch = style.basePitch
+        let effectiveRate = min(3.0, max(0.5, rate * style.rateFactor))
+        AppLog.tts("[TTS] speak voice=\(currentVoiceID) rate=\(effectiveRate) style=\(style.displayName)")
 
         // 1) 在线神经网络语音（先探测，不可达直接跳过）
         RemoteTTS.shared.isAvailable { [weak self] reachable in

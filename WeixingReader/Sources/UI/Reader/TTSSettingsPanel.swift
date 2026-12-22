@@ -140,7 +140,7 @@ final class TTSSettingsPanel: UIViewController {
         setupFeatureButton(timerButton, icon: "clock", title: "定时关闭", sel: #selector(handleTimer))
         setupFeatureButton(voiceButton, icon: "waveform", title: voiceLabel(), sel: #selector(handleVoiceTap))
         setupFeatureButton(rateButton, icon: "speedometer", title: rateText(), sel: #selector(handleRateTap))
-        setupFeatureButton(collectButton, icon: "bookmark", title: "已加入", sel: #selector(handleCollect))
+        setupFeatureButton(collectButton, icon: "text.bubble", title: styleText(), sel: #selector(handleStyleTap))
         [timerButton, voiceButton, rateButton, collectButton].forEach { view.addSubview($0) }
 
         // ---- 进度 ----
@@ -272,6 +272,7 @@ final class TTSSettingsPanel: UIViewController {
         }
         voiceButton.setTitle("\n" + voiceLabel(), for: .normal)
         rateButton.setTitle("\n" + rateText(), for: .normal)
+        collectButton.setTitle("\n" + styleText(), for: .normal)
         chaptersButton.setTitle("\n\(chapterCount) 集", for: .normal)
         updatePlayIcon()
         updateProgress()
@@ -291,6 +292,32 @@ final class TTSSettingsPanel: UIViewController {
 
     private func voiceLabel() -> String {
         TTSPlayer.voiceDisplayName(for: settings.speechVoice) ?? "音色"
+    }
+
+    private func styleText() -> String {
+        "风格·" + settings.speechStyle.displayName
+    }
+
+    @objc private func handleStyleTap() {
+        let sheet = UIAlertController(title: "朗读风格", message: "影响音调起伏", preferredStyle: .actionSheet)
+        for style in SpeechStyle.allCases {
+            let action = UIAlertAction(title: style.displayName, style: .default) { [weak self] _ in
+                guard let self = self else { return }
+                self.settings.speechStyle = style
+                self.collectButton.setTitle("\n" + self.styleText(), for: .normal)
+                self.onChanged?(self.settings)
+            }
+            if settings.speechStyle == style {
+                action.setValue(true, forKey: "checked")
+            }
+            sheet.addAction(action)
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = collectButton
+            pop.sourceRect = collectButton.bounds
+        }
+        window?.rootViewController?.present(sheet, animated: true)
     }
 
     private func rateText() -> String {

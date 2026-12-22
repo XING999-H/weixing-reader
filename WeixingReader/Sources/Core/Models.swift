@@ -218,6 +218,63 @@ enum PageTurnMode: String, Codable, CaseIterable {
     }
 }
 
+/// 朗读风格：影响音调起伏幅度
+enum SpeechStyle: String, Codable, CaseIterable {
+    case natural   // 自然（默认）
+    case vivid     // 生动：起伏大
+    case gentle    // 温柔：起伏小、语速慢
+    case broadcast // 播音：平稳但清晰
+    case story     // 讲故事：大起伏
+    case calm      // 沉稳：低沉
+
+    var displayName: String {
+        switch self {
+        case .natural:   return "自然"
+        case .vivid:     return "生动"
+        case .gentle:    return "温柔"
+        case .broadcast: return "播音"
+        case .story:     return "讲故事"
+        case .calm:      return "沉稳"
+        }
+    }
+
+    /// 音调起伏倍率
+    var pitchFactor: Double {
+        switch self {
+        case .natural:   return 1.0
+        case .vivid:     return 2.0
+        case .gentle:    return 0.6
+        case .broadcast: return 0.8
+        case .story:     return 2.5
+        case .calm:      return 0.5
+        }
+    }
+
+    /// 语速修正（乘数）
+    var rateFactor: Float {
+        switch self {
+        case .natural:   return 1.0
+        case .vivid:     return 1.05
+        case .gentle:    return 0.92
+        case .broadcast: return 0.98
+        case .story:     return 0.94
+        case .calm:      return 0.95
+        }
+    }
+
+    /// 基础音调偏移（Hz）
+    var basePitch: Int {
+        switch self {
+        case .natural:   return 0
+        case .vivid:     return 3
+        case .gentle:    return 1
+        case .broadcast: return -2
+        case .story:     return 2
+        case .calm:      return -5
+        }
+    }
+}
+
 struct ReaderSettings: Codable {
     var fontSize: CGFloat = 19
     /// 默认使用仓耳今楷（微信读书字体）
@@ -233,6 +290,8 @@ struct ReaderSettings: Codable {
     var speechRate: Float = 1.0
     /// 听书音色标识：ai_male_2025a / ai_male_2025b / ai_female_2025a / ai_female_2025b
     var speechVoice: String = "ai_female_2025a"
+    /// 朗读风格（影响音调起伏）
+    var speechStyle: SpeechStyle = .natural
 
     /// 兼容旧版本设置：把「AI女声 2025A」这类占位音色名迁移到真实语音包 id
     mutating func migrateLegacyVoiceIfNeeded() {

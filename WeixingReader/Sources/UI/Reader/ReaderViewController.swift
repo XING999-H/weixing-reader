@@ -1186,7 +1186,8 @@ final class ReaderViewController: UIViewController {
         tts.speak(chapterText: chapters[chapterIndex].text,
                   from: offset,
                   rate: settings.speechRate,
-                  voiceID: settings.speechVoice)
+                  voiceID: settings.speechVoice,
+                  style: settings.speechStyle)
         // 启动兜底监测（防止 onChapterFinished 回调失效）
         startTTSWatch()
     }
