@@ -369,15 +369,30 @@ final class RemoteTTS: NSObject {
         prefetchWindow(from: index)
         if cache[index] != nil {
             playIfReady(index: index)
-        } else if !inflight.contains(index) {
-            requestAudio(at: index)
+        } else {
+            if !inflight.contains(index) {
+                requestAudio(at: index)
+            }
+            // 看门狗：1.5 秒后仍未开始播放则重试，防止请求丢失导致卡死
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self = self, self.session == mySession,
+                      index == self.currentIndex else { return }
+                if let p = self.player, p.isPlaying { return }
+                AppLog.tts("[TTS] watchdog index=\(index)")
+                if self.cache[index] != nil {
+                    self.playIfReady(index: index)
+                } else if !self.inflight.contains(index) {
+                    self.requestAudio(at: index)
+                }
+            }
         }
     }
 
     private func playIfReady(index: Int) {
         guard index == currentIndex,
-              let data = cache[index],
-              !isPlaying else { return }
+              let data = cache[index] else { return }
+        // 只有确实有播放器在播时才跳过（避免竞态卡死）
+        if let p = player, p.isPlaying { return }
         cache.removeValue(forKey: index)
 
         do {
