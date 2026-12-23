@@ -109,7 +109,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
         // 全局参数只设置一次
         RemoteTTS.shared.prefetchDepth = 5
-        RemoteTTS.shared.requestTimeout = 25
+        RemoteTTS.shared.requestTimeout = 12
         RemoteTTS.shared.maxRetries = 3
 
         // 回退回调：只有活跃实例才响应，避免换书后旧实例抢事件
@@ -280,14 +280,11 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         // 预取下一章音频（跨章无缝）
         RemoteTTS.shared.prepareNextChapter(nextChapterText, voiceID: currentVoiceID, speed: currentRate)
 
-        // 1) 在线神经网络语音（先探测，不可达直接跳过）
-        RemoteTTS.shared.isAvailable { [weak self] reachable in
-            guard let self = self, !self.isStopped else { return }
-            if reachable, self.startRemote(remaining) {
-                return
-            }
-            // 只用在线 TTS：失败就延迟重试（不再降级本地小雅/系统语音）
-            self.retryRemoteAfterDelay(remaining)
+        // 只用在线 TTS：不再用缓存的健康检查阻塞开口。
+        // 立即发出音频请求；单句失败由 RemoteTTS 在请求级重试（超时短、退避、轮换主/备音色）。
+        // 只有"从未能启动在线引擎"时才走延迟重试。
+        if !startRemote(remaining) {
+            retryRemoteAfterDelay(remaining)
         }
     }
 
@@ -360,33 +357,23 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     /// 每次停止/重新开始递增，作废停止前遗留的探测/重试
     private var retryGeneration = 0
 
+    /// 在线 TTS 无法启动时的有限延迟重试（不改用本地/系统音色）
+    /// 注意：只处理"启动阶段失败"，正常句间失败由 RemoteTTS 请求级重试完成。
     private func retryRemoteAfterDelay(_ remaining: String) {
         let generation = retryGeneration
-        AppLog.tts("[TTS] remote failed, retry after 1s (no system fallback)")
-        // 记录当前朗读进度，重试时从断点继续
         let offset = currentOffset
+        AppLog.tts("[TTS] remote failed to start, retry after 1s")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self = self, self.isActive, self.retryGeneration == generation else { return }
-            RemoteTTS.shared.isAvailable { [weak self] reachable in
-                guard let self = self, self.isActive, self.retryGeneration == generation else { return }
-                if reachable {
-                    let ns = self.currentText as NSString
-                    let safe = min(max(0, offset), max(0, ns.length - 1))
-                    let rest = ns.length > safe ? ns.substring(from: safe) : ""
-                    if !rest.isEmpty, self.startRemote(rest) { return }
-                }
-                // 服务器仍不可达：试本地小雅
-                let ns = self.currentText as NSString
-                let safe = min(max(0, offset), max(0, ns.length - 1))
-                let rest = ns.length > safe ? ns.substring(from: safe) : ""
-                // 离线小雅已关闭
-                // 都不行：再延迟重试（最多循环，直到恢复）
-                AppLog.tts("[TTS] still unavailable, will retry again")
-                self.retryRemoteAfterDelay(rest.isEmpty ? remaining : rest)
+            let ns = self.currentText as NSString
+            let safe = min(max(0, offset), max(0, ns.length - 1))
+            let rest = ns.length > safe ? ns.substring(from: safe) : remaining
+            if rest.isEmpty { return }
+            if !self.startRemote(rest) {
+                self.retryRemoteAfterDelay(rest)
             }
         }
     }
-
     /// 切换音色：朗读中则从当前位置用新音色重读
     func switchVoice(to voiceID: String) {
         let wasSpeaking = isSpeaking || isPaused

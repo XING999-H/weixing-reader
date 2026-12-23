@@ -48,7 +48,7 @@ final class RemoteTTS: NSObject {
     private let maxConcurrentRequests: Int = 4
     /// 补货定时器：定期检查三批缓冲是否填满
     private var refillTimer: Timer?
-    var requestTimeout: TimeInterval = 25
+    var requestTimeout: TimeInterval = 12
     var maxRetries: Int = 2
     /// 是否启用动态音调起伏（让朗读更有感情）
     var expressivePitchEnabled: Bool = true
@@ -350,7 +350,7 @@ final class RemoteTTS: NSObject {
         let limit = min(30, nextChapterSentences.count)
         var launched = 0
         for i in 0..<limit where nextChapterCache[i] == nil && !nextChapterInflight.contains(i) {
-            if launched >= 3 || nextChapterInflight.count >= 3 { break }
+            if launched >= 2 || nextChapterInflight.count >= 2 { break }
             launchNextChapterRequest(index: i, voiceID: voiceID, speed: speed)
             launched += 1
         }
@@ -440,6 +440,8 @@ final class RemoteTTS: NSObject {
 
     private func requestAudio(at index: Int, voiceOverride: String? = nil) {
         guard index >= 0, index < sentences.count, session > 0 else { return }
+        // 同一句只允许一个在途请求，避免看门狗/重试叠加重复请求
+        guard !inflight.contains(index) else { return }
         let mySession = session
         // 每句按内容做音调起伏，避免整章平淡
         let pitchOffset = expressivePitchEnabled ? dynamicPitch(for: sentences[index], index: index) : 0
@@ -465,6 +467,9 @@ final class RemoteTTS: NSObject {
 
                 if good, let data = data {
                     AppLog.tts("[TTS] audio[\(index)] ok \(data.count)B \(ms)ms")
+                    // 音频成功即说明服务可达，清除失败探测留下的不可达缓存
+                    self.serverReachable = true
+                    self.lastProbeAt = Date()
                     self.cache[index] = data
                     DispatchQueue.main.async {
                         guard self.session == mySession else { return }
@@ -477,13 +482,13 @@ final class RemoteTTS: NSObject {
                     AppLog.tts("[TTS] audio[\(index)] retrying in background; do NOT stop other sentences")
                     // 在线朗读不应因为一次超时而被整段打断：按退避继续从当前句重试，
                     // 前几次正常用主音色，之后轮用同语言的备用音色。
-                    let delay = min(6.0, 0.5 + Double(min(tries, 8)) * 0.55)
+                    let delay = min(2.5, 0.35 + Double(min(tries, 6)) * 0.35)
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                         guard self.session == mySession, !self.isPaused else { return }
                         self.markUnreachable()
                         if tries >= self.maxRetries {
                             let backup = self.backupVoice(for: self.sessionVoice)
-                            if !backup.isEmpty, tries % 2 == 0 {
+                            if !backup.isEmpty, tries % 2 == 1 {
                                 self.requestAudio(at: index, voiceOverride: backup)
                                 return
                             }

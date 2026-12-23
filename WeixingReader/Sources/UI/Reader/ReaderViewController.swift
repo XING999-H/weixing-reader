@@ -1167,7 +1167,7 @@ final class ReaderViewController: UIViewController {
 
     /// 「听」悬浮按钮：开始听书 / 再次点击完全退出听书
     private func toggleFloatingTTS() {
-        if tts.isSpeaking || tts.isPaused {
+        if listeningActive && !userStoppedTTS {
             exitTTSListening()
             return
         }
@@ -1726,9 +1726,13 @@ final class ReaderViewController: UIViewController {
                 return
             }
 
-            // 兜底 2：已在最后一句话且静音超时 → 直接续章
+            // 兜底 2：仅在确认已读到本章最后一句时才允许触发续章（避免网络重试间隙误跳章）
+            guard self.tts.isAtLastSentenceSafe else {
+                self.idleTickCount = 0
+                return
+            }
             self.idleTickCount += 1
-            let threshold = self.tts.isAtLastSentenceSafe ? 4 : 12
+            let threshold = 4
             if self.lastTTSPlaying && self.idleTickCount >= threshold {
                 AppLog.tts("[Watch] idle \(self.idleTickCount) >= \(threshold) -> autoContinue (cur=\(self.currentLocation.chapterIndex))")
                 self.idleTickCount = 0
@@ -1748,7 +1752,7 @@ final class ReaderViewController: UIViewController {
 
     /// 兜底续章：直接用章节文本启动朗读，不依赖布局是否已构建
     private func autoContinueToNextChapter() {
-        guard !userStoppedTTS, tts.isSpeaking, !tts.isPaused else { return }
+        guard !userStoppedTTS, !tts.isPaused else { return }
         let cur = currentLocation.chapterIndex
         let next = cur + 1
         AppLog.tts("[Watch] autoContinue cur=\(cur) next=\(next) total=\(chapters.count)")
@@ -1769,7 +1773,7 @@ final class ReaderViewController: UIViewController {
 
         // 3. 页面跳转放在朗读之后，避免任何 UI 异常打断朗读
         DispatchQueue.main.async { [weak self] in
-                guard let self = self, !self.userStoppedTTS, self.tts.isSpeaking || self.tts.isPaused else { return }
+                guard let self = self, !self.userStoppedTTS, self.listeningActive else { return }
             if let sc = self.scrollContainer {
                 sc.jumpToChapter(next, page: 0)
             } else if let layout = self.layout(for: next) {
