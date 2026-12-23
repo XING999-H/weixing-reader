@@ -1235,7 +1235,13 @@ final class ReaderViewController: UIViewController {
             MPMediaItemPropertyTitle: book.title,
             MPMediaItemPropertyArtist: chapters[chapterIndex].title,
             MPNowPlayingInfoPropertyPlaybackRate: (tts.isSpeaking && !tts.isPaused) ? 1.0 : 0.0
+            MPMediaItemPropertyAlbumTitle: "微星阅读 · 有声书",
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
+        // 锁屏显示封面
+        if let cover = coverImage() {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cover.size) { _ in cover }
+        }
         if let r = speakingRange, let ch = currentChapterLengthSafe, ch > 0 {
             let frac = min(1, max(0, Double(r.location) / (Double(ch) * 0.22)))
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = frac * Double(ch) * 0.22
@@ -1246,8 +1252,27 @@ final class ReaderViewController: UIViewController {
 
     private func activateAudioSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        // 关键：允许蓝牙耳机（A2DP 立体声 + HFP），否则连耳机时声音会外放
+        // duckOthers 在音调朗读时压低其他音频，不打断系统音
+        try? session.setCategory(.playback,
+                                 mode: .spokenAudio,
+                                 options: [.duckOthers, .allowBluetooth, .allowBluetoothA2DP, .allowAirPlay])
         try? session.setActive(true)
+        // 监听路由变化：耳机断开时恢复扬声器，重新连上时切回耳机
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAudioRouteChange),
+                                               name: AVAudioSession.routeChangeNotification,
+                                               object: nil)
+    }
+
+    @objc private func handleAudioRouteChange(_ note: Notification) {
+        guard let session = AVAudioSession.sharedInstance() as AVAudioSession? else { return }
+        let reason = session.routeChangeReason
+        // 耳机拔掉（oldDeviceUnavailable）或新设备接入时，重新激活会话让系统重新路由
+        if reason == .oldDeviceUnavailable || reason == .newDeviceAvailable {
+            try? session.setActive(false)
+            try? session.setActive(true)
+        }
     }
 
     @objc private func handleTTSTap() {
@@ -1271,6 +1296,8 @@ final class ReaderViewController: UIViewController {
                   nextChapterText: (chapterIndex + 1 < chapters.count) ? chapters[chapterIndex + 1].text : nil)
         // 轻触感 + 提示
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        // 刷新锁屏信息（章节切换后更新）
+        updateNowPlaying()
         // 启动兜底监测（防止 onChapterFinished 回调失效）
         startTTSWatch()
     }
@@ -1582,6 +1609,8 @@ final class ReaderViewController: UIViewController {
     private func handleTTSRange(_ range: NSRange) {
         guard tts.isSpeaking || tts.isPaused else { return }
         speakingRange = range
+        // 每句刷新锁屏信息（进度/章节）
+        updateNowPlaying()
 
         // 滚动模式：高亮 + 自动滚到朗读位置
         if let sc = scrollContainer {
