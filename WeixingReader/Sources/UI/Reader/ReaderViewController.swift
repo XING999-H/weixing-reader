@@ -1342,6 +1342,7 @@ final class ReaderViewController: UIViewController {
                   rate: settings.speechRate,
                   voiceID: settings.speechVoice,
                   style: settings.speechStyle,
+                  chapterTitle: chapters[chapterIndex].title,
                   nextChapterText: (chapterIndex + 1 < chapters.count) ? chapters[chapterIndex + 1].text : nil)
         // 轻触感 + 提示
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()

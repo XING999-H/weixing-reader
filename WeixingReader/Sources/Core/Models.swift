@@ -282,7 +282,7 @@ struct ReaderSettings: Codable {
     var lineSpacing: CGFloat = 6
     var paragraphSpacing: CGFloat = 21
     /// 首行缩进字数（0=顶格，2=缩进两字）
-    var firstLineIndent: CGFloat = 0
+    var firstLineIndent: CGFloat = 2
     /// 默认白色背景（微信读书「颜色」第 1 个）
     var themeIndex: Int = 0
     var pageTurnMode: PageTurnMode = .curl
@@ -295,7 +295,7 @@ struct ReaderSettings: Codable {
 
     /// 排版观感升级只迁移一次：保留此后的手动字号/字体/行距选择。
     mutating func migrateLegacyTypographyIfNeeded() {
-        let key = "weixing.typography.screenshotLayout.v1"
+        let key = "weixing.typography.screenshotLayout.v2"
         let defaults = UserDefaults.standard
         if defaults.bool(forKey: key) { return }
         defaults.set(true, forKey: key)
@@ -303,7 +303,7 @@ struct ReaderSettings: Codable {
         fontFamily = .lanting
         lineSpacing = 6
         paragraphSpacing = 21
-        firstLineIndent = 0
+        firstLineIndent = 2
     }
     /// 兼容旧版本设置：把「AI女声 2025A」这类占位音色名迁移到真实语音包 id
     mutating func migrateLegacyVoiceIfNeeded() {

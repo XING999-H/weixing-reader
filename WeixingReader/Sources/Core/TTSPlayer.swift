@@ -126,6 +126,8 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
                 guard let self = self, self.isActive, self.currentEngine == .remote else { return }
                 let absolute = NSRange(location: self.baseOffset + range.location,
                                        length: range.length)
+                // 章节标题仅是前奏，不应把负的假坐标交给正文高亮
+                if absolute.location < 0 { return }
                 // 关键：实时记录朗读进度，降级/重读时从这里继续，而不是从章节开头
                 self.currentOffset = max(self.currentOffset, absolute.location)
                 self.onRange?(absolute)
@@ -249,17 +251,23 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
                rate: Float = 1.0,
                voiceID: String? = nil,
                style: SpeechStyle = .natural,
+               chapterTitle: String? = nil,
+               isResuming: Bool = false,
                nextChapterText: String? = nil) {
         stop()
         retryGeneration += 1
         isStopped = false
         let nsText = chapterText as NSString
         guard nsText.length > 0 else { return }
-        let offset = max(0, min(startOffset, nsText.length - 1))
-        let remaining = nsText.substring(from: offset)
+        let rawOffset = max(0, min(startOffset, nsText.length - 1))
+        // 每次从章节开头朗读时先播报「章节号 + 章节名」；正文坐标仍按原文偏移。
+        let readableTitle = (chapterTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let titlePrefix: String = (rawOffset == 0 && !readableTitle.isEmpty && !isResuming) ? (readableTitle + "。") : ""
+        let offset = rawOffset
+        let remaining = titlePrefix + nsText.substring(from: offset)
 
         becomeActive()
-        baseOffset = offset
+        baseOffset = offset - (titlePrefix as NSString).length
         currentText = chapterText
         currentOffset = offset
         currentVoiceID = voiceID ?? TTSPlayer.defaultVoiceID
