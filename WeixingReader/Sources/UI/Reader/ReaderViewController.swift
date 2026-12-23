@@ -1266,10 +1266,12 @@ final class ReaderViewController: UIViewController {
     }
 
     @objc private func handleAudioRouteChange(_ note: Notification) {
-        guard let session = AVAudioSession.sharedInstance() as AVAudioSession? else { return }
-        let reason = session.routeChangeReason
-        // 耳机拔掉（oldDeviceUnavailable）或新设备接入时，重新激活会话让系统重新路由
+        // routeChangeReason 来自通知的 userInfo，不是 AVAudioSession 属性
+        guard let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
+        // 耳机拔掉或新设备接入时，重新激活会话让系统重新路由
         if reason == .oldDeviceUnavailable || reason == .newDeviceAvailable {
+            let session = AVAudioSession.sharedInstance()
             try? session.setActive(false)
             try? session.setActive(true)
         }
