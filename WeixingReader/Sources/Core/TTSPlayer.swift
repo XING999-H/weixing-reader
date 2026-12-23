@@ -265,12 +265,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
             if reachable, self.startRemote(remaining) {
                 return
             }
-            // 2) 离线模型
-            if self.startLocal(remaining) {
-                return
-            }
-            // 3) 不降级到系统机械音：等待并重试在线 TTS
-            self.retryRemoteAfterDelay(remaining)
+            // 只用在线 TTS：失败就延迟重试（不再降级本地小雅/系统语音）
             self.retryRemoteAfterDelay(remaining)
         }
     }
@@ -333,7 +328,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         let nsText = currentText as NSString
         guard nsText.length > currentOffset else { return }
         let remaining = nsText.substring(from: currentOffset)
-        if startLocal(remaining) { return }
+        // 离线小雅已关闭，直接在线重试
         // 本地也失败：在线重试，不用系统机械音
         retryRemoteAfterDelay(remaining)
     }
@@ -358,7 +353,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
                 let ns = self.currentText as NSString
                 let safe = min(max(0, offset), max(0, ns.length - 1))
                 let rest = ns.length > safe ? ns.substring(from: safe) : ""
-                if !rest.isEmpty, self.startLocal(rest) { return }
+                // 离线小雅已关闭
                 // 都不行：再延迟重试（最多循环，直到恢复）
                 AppLog.tts("[TTS] still unavailable, will retry again")
                 self.retryRemoteAfterDelay(rest.isEmpty ? remaining : rest)
