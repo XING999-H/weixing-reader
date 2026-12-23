@@ -433,20 +433,10 @@ final class TTSSettingsPanel: UIViewController {
     @objc private func handleNext() { onNext?() }
 
     @objc private func handleSource() {
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "回到原文（继续朗读）", style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            // 只收起面板，朗读继续
-            self.dismiss(animated: true) {
-                self.onClose?()
-            }
-        })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            pop.sourceView = sourceButton
-            pop.sourceRect = sourceButton.bounds
+        // 直接回到原文，不再弹窗确认（朗读继续）
+        dismiss(animated: true) { [weak self] in
+            self?.onClose?()
         }
-        present(sheet, animated: true)
     }
 
     @objc private func handleChapters() {

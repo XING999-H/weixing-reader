@@ -1304,15 +1304,12 @@ final class ReaderViewController: UIViewController {
             }
             self.refreshTTSBarRate()
         }
-        // 收起听书面板：只关面板，不打断朗读
+        // 收起听书面板：只关面板，不打断朗读，也不停止自动续章监测
         panel.onClose = { [weak self] in
             guard let self = self else { return }
             self.activeTTSPanel = nil
-            self.userStoppedTTS = true
-            self.stopTTSWatch()
             self.stopTTSProgressTimer()
-            self.stopTTSProgressTimer()
-            // 收起面板：朗读继续，悬浮按钮显示暂停态
+            // 不设置 userStoppedTTS、不 stopTTSWatch —— 否则章末不会自动续章
         }
         // 显式关闭听书：才真正停止朗读
         panel.onStopListening = { [weak self] in
