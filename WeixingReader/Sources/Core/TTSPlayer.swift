@@ -269,8 +269,9 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
             if self.startLocal(remaining) {
                 return
             }
-            // 3) 系统语音
-            self.startSystem(remaining)
+            // 3) 不降级到系统机械音：等待并重试在线 TTS
+            self.retryRemoteAfterDelay(remaining)
+            self.retryRemoteAfterDelay(remaining)
         }
     }
 
@@ -318,17 +319,11 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     }
 
     /// 系统语音
+    /// 系统语音（已停用 —— 按要求彻底去掉机械音兜底）
     private func startSystem(_ text: String) {
-        setEngine(.system)
-        localPlaying = false
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = TTSPlayer.systemVoice(for: currentVoiceID)
-        utterance.rate = TTSPlayer.avRate(fromMultiplier: currentRate)
-        utterance.pitchMultiplier = TTSPlayer.systemPitch(for: currentVoiceID)
-        utterance.volume = 1.0
-        utterance.postUtteranceDelay = 0.12
-        synthesizer.speak(utterance)
-        onStateChanged?(true)
+        // 不再使用 AVSpeechSynthesizer 机械音
+        // 如果到这里说明在线和本地 TTS 都不可用，由 retryRemoteAfterDelay 持续重试
+        AppLog.tts("[TTS] system voice disabled (no mechanical fallback)")
     }
 
     /// 在线失败时降级
@@ -339,7 +334,36 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         guard nsText.length > currentOffset else { return }
         let remaining = nsText.substring(from: currentOffset)
         if startLocal(remaining) { return }
-        startSystem(remaining)
+        // 本地也失败：在线重试，不用系统机械音
+        retryRemoteAfterDelay(remaining)
+    }
+
+    /// 在线 TTS 失败时的重试（不降级到系统机械音）
+    /// 先等 1 秒，重新探测服务器，可用则用在线/本地重读剩余内容
+    private func retryRemoteAfterDelay(_ remaining: String) {
+        AppLog.tts("[TTS] remote failed, retry after 1s (no system fallback)")
+        // 记录当前朗读进度，重试时从断点继续
+        let offset = currentOffset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self = self, self.isActive else { return }
+            RemoteTTS.shared.isAvailable { [weak self] reachable in
+                guard let self = self, self.isActive else { return }
+                if reachable {
+                    let ns = self.currentText as NSString
+                    let safe = min(max(0, offset), max(0, ns.length - 1))
+                    let rest = ns.length > safe ? ns.substring(from: safe) : ""
+                    if !rest.isEmpty, self.startRemote(rest) { return }
+                }
+                // 服务器仍不可达：试本地小雅
+                let ns = self.currentText as NSString
+                let safe = min(max(0, offset), max(0, ns.length - 1))
+                let rest = ns.length > safe ? ns.substring(from: safe) : ""
+                if !rest.isEmpty, self.startLocal(rest) { return }
+                // 都不行：再延迟重试（最多循环，直到恢复）
+                AppLog.tts("[TTS] still unavailable, will retry again")
+                self.retryRemoteAfterDelay(rest.isEmpty ? remaining : rest)
+            }
+        }
     }
 
     /// 切换音色：朗读中则从当前位置用新音色重读
