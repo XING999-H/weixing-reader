@@ -345,8 +345,9 @@ final class ReaderProgressPanel: ReaderBottomPanel {
 final class ReaderFontPanel: ReaderBottomPanel {
 
     var onSettingsChanged: ((ReaderSettings) -> Void)?
+    var onBrightnessChanged: ((CGFloat) -> Void)?
 
-    override class var preferredHeight: CGFloat { 340 }
+    override class var preferredHeight: CGFloat { 376 }
 
     private var settings: ReaderSettings = ReaderSettings()
 
@@ -359,6 +360,8 @@ final class ReaderFontPanel: ReaderBottomPanel {
     private let fontChip = ReaderChipButton(title: "仓耳今楷 04")
     private let indentChip = ReaderChipButton(title: "首行顶格")
     private let turnChip = ReaderChipButton(title: "仿真翻页")
+    private let brightnessSlider = ReaderThinSlider()
+    private let brightnessLabel = UILabel()
 
     func configure(settings: ReaderSettings) {
         self.settings = settings
@@ -405,6 +408,19 @@ final class ReaderFontPanel: ReaderBottomPanel {
         }
         contentContainer.addSubview(lineSpacingSlider)
 
+        // 亮度
+        brightnessLabel.text = "亮度"
+        brightnessLabel.font = Fonts.regular(13)
+        brightnessLabel.textColor = UIColor(hex: 0x8A8A8E)
+        brightnessLabel.textAlignment = .center
+        contentContainer.addSubview(brightnessLabel)
+        brightnessSlider.onValueChanged = { [weak self] v in
+            guard let self = self else { return }
+            self.settings.brightness = CGFloat(0.35 + v * 0.65)
+            self.onBrightnessChanged?(self.settings.brightness)
+        }
+        contentContainer.addSubview(brightnessSlider)
+
         // 三个胶囊
         fontChip.addTarget(self, action: #selector(handleFontChip), for: .touchUpInside)
         indentChip.addTarget(self, action: #selector(handleIndentChip), for: .touchUpInside)
@@ -425,6 +441,7 @@ final class ReaderFontPanel: ReaderBottomPanel {
         sizeSlider.setValue(Double((settings.fontSize - 12) / 20))
         marginSlider.setValue(Double(settings.paragraphSpacing / 24))
         lineSpacingSlider.setValue(Double(settings.lineSpacing / 20))
+        brightnessSlider.setValue(Double((settings.brightness - 0.35) / 0.65))
         fontChip.setTitle(settings.fontFamily.displayName, for: .normal)
         turnChip.setTitle(turnModeTitle(settings.pageTurnMode), for: .normal)
         indentChip.setTitle(settings.firstLineIndent > 0.1 ? "首行缩进" : "首行顶格", for: .normal)
@@ -453,6 +470,10 @@ final class ReaderFontPanel: ReaderBottomPanel {
         fontChip.frame = CGRect(x: pad, y: chipY, width: chipW, height: chipH)
         indentChip.frame = CGRect(x: pad + chipW + 8, y: chipY, width: chipW, height: chipH)
         turnChip.frame = CGRect(x: pad + (chipW + 8) * 2, y: chipY, width: chipW, height: chipH)
+        // 第四行：亮度
+        let brightY = chipY + chipH + 8
+        brightnessSlider.frame = CGRect(x: pad, y: brightY, width: w - pad * 2, height: 30)
+        brightnessLabel.frame = CGRect(x: pad, y: brightY + 30, width: w - pad * 2, height: 16)
     }
 
     @objc private func handleFontChip() {

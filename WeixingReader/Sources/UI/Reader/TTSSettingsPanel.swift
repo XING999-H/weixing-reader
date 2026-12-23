@@ -14,6 +14,8 @@ final class TTSSettingsPanel: UIViewController {
     // MARK: - 回调
 
     var onChanged: ((ReaderSettings) -> Void)?
+    /// 定时关闭到点：只暂停，绝不把已暂停的播放恢复
+    var onTimerStop: (() -> Void)?
     var onClose: (() -> Void)?
     /// 显式关闭听书（停止朗读）
     var onStopListening: (() -> Void)?
@@ -365,7 +367,7 @@ final class TTSSettingsPanel: UIViewController {
         for m in [15, 30, 60, 90] {
             sheet.addAction(UIAlertAction(title: "\(m) 分钟", style: .default) { _ in
                 TTSTimer.shared.start(minutes: m) { [weak self] in
-                    self?.onTogglePlay?()
+                    self?.onTimerStop?()
                 }
             })
         }

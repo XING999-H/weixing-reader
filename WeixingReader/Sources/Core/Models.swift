@@ -283,6 +283,8 @@ struct ReaderSettings: Codable {
     var paragraphSpacing: CGFloat = 21
     /// 首行缩进字数（0=顶格，2=缩进两字）
     var firstLineIndent: CGFloat = 2
+    /// 阅读亮度 0.35...1.0（1 为最亮，0.35 最暗）；通过遮罩实现，不改系统亮度
+    var brightness: CGFloat = 1.0
     /// 默认白色背景（微信读书「颜色」第 1 个）
     var themeIndex: Int = 0
     var pageTurnMode: PageTurnMode = .curl

@@ -39,6 +39,8 @@ final class ReaderViewController: UIViewController {
     private weak var activeTTSPanel: TTSSettingsPanel?
     /// 右下角听书悬浮按钮
     private var ttsFloatingButton: TTSFloatingButton?
+    /// 亮度遮罩（不拦截触摸）
+    private var brightnessOverlay: UIView?
     private var ttsBarLabel: UILabel?
     private var ttsToggleButton: UIButton?
     private var ttsSpeedButton: UIButton?
@@ -78,6 +80,7 @@ final class ReaderViewController: UIViewController {
         view.backgroundColor = currentTheme.background
         applyDebugLaunchOverrides()
         setupLoadingIndicator()
+        setupBrightnessOverlay()
         setupBars()
         setupTTS()
         setupFloatingTTS()
@@ -143,6 +146,13 @@ final class ReaderViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        brightnessOverlay?.frame = view.bounds
+        if let overlay = brightnessOverlay {
+            view.bringSubviewToFront(overlay)
+            view.bringSubviewToFront(topBar)
+            view.bringSubviewToFront(bottomBar)
+            if let btn = ttsFloatingButton { view.bringSubviewToFront(btn) }
+        }
         layoutBars()
     }
 
@@ -295,6 +305,7 @@ final class ReaderViewController: UIViewController {
             self.handleLongPress(at: point, range: range)
         }
         view.insertSubview(container, at: 0)
+        if let overlay = brightnessOverlay { view.bringSubviewToFront(overlay) }
         scrollContainer = container
         currentLocation = location
 
@@ -345,8 +356,10 @@ final class ReaderViewController: UIViewController {
         pvc.didMove(toParent: self)
         pageViewController = pvc
 
+        if let overlay = brightnessOverlay { view.bringSubviewToFront(overlay) }
         view.bringSubviewToFront(topBar)
         view.bringSubviewToFront(bottomBar)
+        if let btn = ttsFloatingButton { view.bringSubviewToFront(btn) }
         prefetchNeighbors()
     }
 
@@ -966,6 +979,12 @@ final class ReaderViewController: UIViewController {
         panel.onSettingsChanged = { [weak self] newSettings in
             self?.apply(settings: newSettings)
         }
+        panel.onBrightnessChanged = { [weak self] brightness in
+            guard let self = self else { return }
+            self.settings.brightness = brightness
+            self.applyBrightness()
+            LibraryStore.shared.updateSettings { $0.brightness = brightness }
+        }
         presentBottomPanel(panel, activeToolIndex: 4)
         fontPanel = panel
     }
@@ -1110,6 +1129,7 @@ final class ReaderViewController: UIViewController {
             || newSettings.fontFamily != settings.fontFamily
             || newSettings.lineSpacing != settings.lineSpacing
             || newSettings.paragraphSpacing != settings.paragraphSpacing
+            || newSettings.brightness != settings.brightness
             || newSettings.firstLineIndent != settings.firstLineIndent
         let modeChanged = newSettings.pageTurnMode != settings.pageTurnMode
 
@@ -1122,6 +1142,7 @@ final class ReaderViewController: UIViewController {
             current.firstLineIndent = newSettings.firstLineIndent
             current.themeIndex = newSettings.themeIndex
             current.pageTurnMode = newSettings.pageTurnMode
+            current.brightness = newSettings.brightness
         }
 
         if themeChanged {
@@ -1147,6 +1168,7 @@ final class ReaderViewController: UIViewController {
             }
         }
 
+        applyBrightness()
         if layoutChanged || modeChanged {
             let location = currentLocation
             buildPageViewController(resetTo: location)
@@ -1230,6 +1252,26 @@ final class ReaderViewController: UIViewController {
         btn.isHidden = !active
         btn.isSpeaking = tts.isSpeaking && !tts.isPaused
     }
+    // MARK: - 阅读亮度
+
+    private func setupBrightnessOverlay() {
+        let overlay = UIView()
+        overlay.backgroundColor = .black
+        overlay.isUserInteractionEnabled = false
+        overlay.alpha = 0
+        view.insertSubview(overlay, at: 0)
+        brightnessOverlay = overlay
+        applyBrightness()
+    }
+
+    /// 亮度 0.35...1.0：黑色遮罩压暗页面（不改系统亮度、不拦截点击）
+    private func applyBrightness() {
+        guard let overlay = brightnessOverlay else { return }
+        overlay.frame = view.bounds
+        let b = min(1.0, max(0.35, settings.brightness))
+        overlay.alpha = 1 - b
+    }
+
     private func setupTTS() {
         tts.onRange = { [weak self] range in
             self?.handleTTSRange(range)
@@ -1496,8 +1538,19 @@ final class ReaderViewController: UIViewController {
             LibraryStore.shared.updateSettings { current in
                 current.speechRate = newSettings.speechRate
                 current.speechVoice = newSettings.speechVoice
+                current.speechStyle = newSettings.speechStyle
             }
             self.refreshTTSBarRate()
+        }
+        // 定时关闭：到点仅暂停（若本已暂停则保持暂停），不误触发恢复
+        panel.onTimerStop = { [weak self, weak panel] in
+            guard let self = self else { return }
+            if self.tts.isSpeaking && !self.tts.isPaused {
+                self.tts.pause()
+            }
+            panel?.isPlaying = false
+            panel?.updatePlayIcon()
+            self.showToast("定时已到，已暂停朗读")
         }
         // 收起听书面板：只关面板，不打断朗读，也不停止自动续章监测
         panel.onClose = { [weak self] in
