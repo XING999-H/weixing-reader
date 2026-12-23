@@ -187,7 +187,9 @@ enum ReaderLayoutBuilder {
             lineTops[index] = origins[index].y + ascent + leading
         }
 
+        // 章节首页的大标题区额外占用高度；首页正文只排与普通页相同的行数。
         let contentHeight = contentSize.height
+        let firstPageContentHeight = max(80, contentHeight - ReaderPageView.chapterTitleHeight)
         var pages: [ReaderPageRange] = []
         var pageFirstLine = 0
         var pageTop = lineTops[0]
@@ -207,7 +209,8 @@ enum ReaderLayoutBuilder {
         for index in 1..<lines.count {
             let lineBottom = origins[index].y - descents[index]
             let used = pageTop - lineBottom
-            if used > contentHeight {
+            let limit = pageFirstLine == 0 ? firstPageContentHeight : contentHeight
+            if used > limit {
                 pages.append(makePage(first: pageFirstLine, last: index))
                 pageFirstLine = index
                 pageTop = lineTops[index]
