@@ -1234,7 +1234,7 @@ final class ReaderViewController: UIViewController {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: book.title,
             MPMediaItemPropertyArtist: chapters[chapterIndex].title,
-            MPNowPlayingInfoPropertyPlaybackRate: (tts.isSpeaking && !tts.isPaused) ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: (tts.isSpeaking && !tts.isPaused) ? 1.0 : 0.0,
             MPMediaItemPropertyAlbumTitle: "微星阅读 · 有声书",
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
