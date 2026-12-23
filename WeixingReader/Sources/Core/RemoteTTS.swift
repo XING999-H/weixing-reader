@@ -106,7 +106,7 @@ final class RemoteTTS: NSObject {
             AppLog.tts("[TTS] health: status=\(status) ms=\(ms) ok=\(ok) err=\(error?.localizedDescription ?? "-")")
                 guard let self = self, self.session == mySession else { return }
             DispatchQueue.main.async {
-                self?.serverReachable = ok
+                self.serverReachable = ok
                 self.lastProbeAt = Date()
                 if self.session == mySession { completion(ok) }
             }

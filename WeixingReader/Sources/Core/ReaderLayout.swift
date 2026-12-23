@@ -130,7 +130,7 @@ enum ReaderLayoutBuilder {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             let clean = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
             let isHeading = trimmed.hasPrefix("#") || clean == bareTitle || clean.replacingOccurrences(of: "　", with: " ") == fullTitle
-            if isBlank || isHeading {
+            if trimmed.isEmpty || isHeading {
                 let range = NSRange(location: scan, length: min(length + 1, result.length - scan))
                 result.setAttributes(hiddenAttrs, range: range)
                 hiddenHeaderSeen = hiddenHeaderSeen || isHeading
