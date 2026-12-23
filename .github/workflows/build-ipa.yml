@@ -16,7 +16,7 @@ jobs:
   build-ipa:
     name: Build unsigned .ipa
     # macos-26 = GitHub 新镜像（Xcode 26.x），机器池与 macos-15 不同，排队通常更快
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Checkout
