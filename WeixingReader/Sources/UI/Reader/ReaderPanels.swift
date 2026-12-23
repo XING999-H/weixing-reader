@@ -366,6 +366,7 @@ final class ReaderFontPanel: ReaderBottomPanel {
         lineSpacingSlider.setValue(Double(settings.lineSpacing / 20))
         fontChip.setTitle(settings.fontFamily.displayName, for: .normal)
         turnChip.setTitle(turnModeTitle(settings.pageTurnMode), for: .normal)
+        indentChip.setTitle(settings.firstLineIndent > 0.1 ? "首行缩进" : "首行顶格", for: .normal)
     }
 
     override func layoutContent() {

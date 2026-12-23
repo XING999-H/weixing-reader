@@ -86,22 +86,59 @@ enum ReaderLayoutBuilder {
     static func makeAttributedText(chapter: Chapter,
                                    theme: ReaderTheme,
                                    settings: ReaderSettings) -> NSAttributedString {
-        let paragraphStyle = NSMutableParagraphStyle()
-        // 微信读书正文行距偏宽松：行间距按字号比例给足
-        paragraphStyle.lineSpacing = settings.lineSpacing + settings.fontSize * 0.12
-        paragraphStyle.paragraphSpacing = settings.paragraphSpacing
-        paragraphStyle.firstLineHeadIndent = settings.fontSize * settings.firstLineIndent
-        paragraphStyle.headIndent = 0
-        paragraphStyle.alignment = .justified
-        paragraphStyle.lineBreakMode = .byWordWrapping
-        // 隐藏换行符，避免段末出现空白行距
+        let text = chapter.text
+        // 参考截图：正文与章节题名分开，默认无衬线字形、首行顶格、段间留白。
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = settings.lineSpacing + settings.fontSize * 0.12
+        style.paragraphSpacing = settings.paragraphSpacing
+        style.firstLineHeadIndent = settings.fontSize * settings.firstLineIndent
+        style.headIndent = 0
+        style.alignment = .justified
+        style.lineBreakMode = .byWordWrapping
+        let base = settings.font()
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: settings.font(),
+            .font: base,
             .foregroundColor: theme.text,
-            .paragraphStyle: paragraphStyle,
+            .paragraphStyle: style,
             .kern: settings.fontSize * 0.01
         ]
-        return NSAttributedString(string: chapter.text, attributes: attributes)
+        let result = NSMutableAttributedString(string: text, attributes: attributes)
+        // 单独的标题区已经显示章号/章名，下面只把正文首部的标题和空行定为透明、极小行高；保留原字符位置以兼容划线/书签/朗读。
+        let nsText = text as NSString
+        let hiddenStyle = NSMutableParagraphStyle()
+        hiddenStyle.minimumLineHeight = 1
+        hiddenStyle.maximumLineHeight = 1
+        hiddenStyle.lineSpacing = 0
+        hiddenStyle.paragraphSpacing = 0
+        hiddenStyle.paragraphSpacingBefore = 0
+        hiddenStyle.firstLineHeadIndent = 0
+        hiddenStyle.headIndent = 0
+        let hiddenAttrs: [NSAttributedString.Key: Any] = [
+            .font: base.withSize(1),
+            .foregroundColor: UIColor.clear,
+            .paragraphStyle: hiddenStyle,
+            .kern: 0
+        ]
+        let fullTitle = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bareTitle = fullTitle.trimmingCharacters(in: CharacterSet(charactersIn: "# ")).replacingOccurrences(of: " ", with: "　")
+        let lines = text.components(separatedBy: .newlines)
+        var scan = 0
+        var hiddenHeaderSeen = false
+        for line in lines {
+            let length = (line as NSString).length
+            if length == 0 { break }
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clean = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+            let isHeading = trimmed.hasPrefix("#") || clean == bareTitle || clean.replacingOccurrences(of: "　", with: " ") == fullTitle
+            if isBlank || isHeading {
+                let range = NSRange(location: scan, length: min(length + 1, result.length - scan))
+                result.setAttributes(hiddenAttrs, range: range)
+                hiddenHeaderSeen = hiddenHeaderSeen || isHeading
+                scan += length + 1
+                if isHeading { break }
+            } else if hiddenHeaderSeen { break } else { break }
+        }
+        return result
     }
 
     static func build(chapter: Chapter,
@@ -198,7 +235,7 @@ enum ReaderLayoutBuilder {
 /// 单页视图：CoreText 绘制正文，负责点击分区与长按取词
 final class ReaderPageView: UIView {
     /// 章节标题区域高度（绘制与测量必须用同一值，否则偏移错位）
-    static let chapterTitleHeight: CGFloat = 46
+    static let chapterTitleHeight: CGFloat = 148
 
     var layout: ReaderChapterLayout? {
         didSet {
@@ -366,65 +403,40 @@ final class ReaderPageView: UIView {
         theme.background.setFill()
         context.fill(bounds)
 
-        // 滚动模式：顶部显示章节名
-        // 普通翻页模式：第 0 页在正文顶部显示章节名
-        let showPageChapterTitle = !wholeChapterMode && pageIndex == 0 && !hideHeader
+        // 章节起始页的独立标题区：小号章节号 + 较大章名，与正文留开一块呼吸空间。
+        // 后续页只保留轻量页眉；滚动模式在章节顶部同样用同一套尺寸。
+        let showPageChapterTitle = !wholeChapterMode && pageIndex == 0
         if showChapterTitle || showPageChapterTitle {
-            // 章节名用与正文一致的字体，仅加粗、字号略大
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: settings.fontFamily.displayFont(size: settings.fontSize + 3),
-                .foregroundColor: theme.text
-            ]
-            let titleRect = CGRect(x: insets.left, y: 24, width: bounds.width - insets.left - insets.right, height: 26)
-            (layout.chapterTitle as NSString).draw(in: titleRect, withAttributes: titleAttrs)
-            // 分隔线
-            theme.secondaryText.withAlphaComponent(0.22).setFill()
-            context.fill(CGRect(x: insets.left, y: 54, width: bounds.width - insets.left - insets.right, height: 0.5))
+            let fullTitle = layout.chapterTitle
+            let headFont = Fonts.medium(16)
+            let nameFont = settings.fontFamily.displayFont(size: settings.fontSize + 10)
+            let ink = theme.isDark ? theme.text : UIColor(hex: 0x1E1E1E)
+            let titleWidth = bounds.width - insets.left - insets.right
+            var remaining = fullTitle
+            let dots = fullTitle.range(of: " ")
+            if let dots = dots {
+                let head = String(fullTitle[..<dots.lowerBound])
+                if head.hasPrefix("第") { remaining = String(fullTitle[dots.upperBound...]) }
+                let headRect = CGRect(x: insets.left, y: insets.top - 2, width: titleWidth, height: 23)
+                (head as NSString).draw(in: headRect, withAttributes: [.font: headFont, .foregroundColor: theme.secondaryText])
+            }
+            let titleRect = CGRect(x: insets.left, y: insets.top + 30, width: titleWidth, height: 36)
+            (remaining as NSString).draw(in: titleRect, withAttributes: [.font: nameFont, .foregroundColor: ink])
         }
-
-        // 页眉页脚（滚动模式隐藏）
-        if !hideHeader {
-            // 顶部章节标题
-            let headerAttributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 11),
-                .foregroundColor: theme.secondaryText
-            ]
-            (layout.chapterTitle as NSString).draw(at: CGPoint(x: insets.left, y: max(insets.top - 22, 50)),
-                                                   withAttributes: headerAttributes)
-    
-            // 顶部右侧进度
-            let percentText = "\(max(0, min(100, Int(bookProgress * 100))))%"
-            let percentAttributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 11),
-                .foregroundColor: theme.secondaryText
-            ]
-            let percentSize = (percentText as NSString).size(withAttributes: percentAttributes)
-            (percentText as NSString).draw(at: CGPoint(x: bounds.width - insets.right - percentSize.width,
-                                                       y: max(insets.top - 22, 50)),
-                                           withAttributes: percentAttributes)
+        if !wholeChapterMode && pageIndex > 0 && !hideHeader {
+            let shortTitle = layout.chapterTitle.replacingOccurrences(of: " ", with: "  ")
+            (shortTitle as NSString).draw(at: CGPoint(x: insets.left, y: insets.top - 38), withAttributes: [.font: Fonts.regular(11), .foregroundColor: theme.secondaryText])
         }
-
-        // 页脚（滚动模式只在最后一页显示）
-        if !hideFooter {
-            // 底部页脚
-            let footerAttributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 10),
-                .foregroundColor: theme.secondaryText
-            ]
-            let footerY = bounds.height - insets.bottom + 20
-            (bookTitle as NSString).draw(at: CGPoint(x: insets.left, y: footerY), withAttributes: footerAttributes)
-            let pageText = "第 \(pageIndex + 1)/\(layout.pageCount) 页"
-            let pageSize = (pageText as NSString).size(withAttributes: footerAttributes)
-            (pageText as NSString).draw(at: CGPoint(x: bounds.width - insets.right - pageSize.width, y: footerY),
-                                        withAttributes: footerAttributes)
-    
-            // 电量/时间装饰
-            let timeText = ReaderPageView.timeFormatter.string(from: Date())
-            let timeSize = (timeText as NSString).size(withAttributes: footerAttributes)
-            (timeText as NSString).draw(at: CGPoint(x: bounds.width / 2 - timeSize.width / 2, y: footerY),
-                                        withAttributes: footerAttributes)
+        // 页脚保留轻量页码，标题区与正文留有独立呼吸空间。
+        if !hideFooter && !wholeChapterMode {
+            let foot = Fonts.regular(11)
+            let ink = theme.secondaryText
+            if !wholeChapterMode {
+                let progress = "\(max(1, min(100, Int((bookProgress * 100).rounded()))))%"
+                let size = (progress as NSString).size(withAttributes: [.font: foot, .foregroundColor: ink])
+                (progress as NSString).draw(at: CGPoint(x: insets.right + content.width - size.width, y: bounds.height - insets.bottom + 18), withAttributes: [.font: foot, .foregroundColor: ink])
+            }
         }
-        
         // 正文层：翻转坐标系后用 CTLine 绘制
         context.saveGState()
         context.textMatrix = .identity

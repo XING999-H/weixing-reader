@@ -83,10 +83,11 @@ final class RemoteTTS: NSObject {
     private var lastProbeAt: Date?
 
     func isAvailable(completion: @escaping (Bool) -> Void) {
+        let mySession = session
         if let reachable = serverReachable,
            let at = lastProbeAt,
            Date().timeIntervalSince(at) < 20 {
-            completion(reachable)
+            if self.session == mySession { completion(reachable) }
             return
         }
         guard let url = URL(string: "\(baseURL)/health") else {
@@ -103,10 +104,11 @@ final class RemoteTTS: NSObject {
             let ok = status == 200 && data != nil
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             AppLog.tts("[TTS] health: status=\(status) ms=\(ms) ok=\(ok) err=\(error?.localizedDescription ?? "-")")
+                guard let self = self, self.session == mySession else { return }
             DispatchQueue.main.async {
                 self?.serverReachable = ok
-                self?.lastProbeAt = Date()
-                completion(ok)
+                self.lastProbeAt = Date()
+                if self.session == mySession { completion(ok) }
             }
         }.resume()
     }

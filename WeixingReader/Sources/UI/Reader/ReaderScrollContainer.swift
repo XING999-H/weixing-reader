@@ -139,11 +139,11 @@ final class ReaderScrollContainer: UIView {
 
     /// 按字符数估算章节高度
     private func estimateHeight(charCount: Int) -> CGFloat {
-        let insets = UIEdgeInsets(top: 72, left: 22, bottom: 60, right: 22)
+        let insets = ReaderPageMetrics.defaultMetrics(for: bounds.size).insets
         let lineH = settings.fontSize * 1.6
         let perLine = max(1, CGFloat(charsPerLine))
         let lines = CGFloat(charCount) / perLine
-        let paragraphGap = lines * settings.paragraphSpacing * 0.3
+        let paragraphGap = max(0, CGFloat(charCount) / 112.0) * settings.paragraphSpacing
         return chapterTitleHeight + insets.top + lines * lineH + paragraphGap + insets.bottom
     }
 

@@ -1090,6 +1090,7 @@ final class ReaderViewController: UIViewController {
             || newSettings.fontFamily != settings.fontFamily
             || newSettings.lineSpacing != settings.lineSpacing
             || newSettings.paragraphSpacing != settings.paragraphSpacing
+            || newSettings.firstLineIndent != settings.firstLineIndent
         let modeChanged = newSettings.pageTurnMode != settings.pageTurnMode
 
         settings = newSettings
@@ -1098,6 +1099,7 @@ final class ReaderViewController: UIViewController {
             current.fontFamily = newSettings.fontFamily
             current.lineSpacing = newSettings.lineSpacing
             current.paragraphSpacing = newSettings.paragraphSpacing
+            current.firstLineIndent = newSettings.firstLineIndent
             current.themeIndex = newSettings.themeIndex
             current.pageTurnMode = newSettings.pageTurnMode
         }
@@ -1143,12 +1145,55 @@ final class ReaderViewController: UIViewController {
 
     // MARK: - 听书
 
+    /// 「听」悬浮按钮：开始听书 / 再次点击完全退出听书
+    private func toggleFloatingTTS() {
+        if tts.isSpeaking || tts.isPaused {
+            exitTTSListening()
+            return
+        }
+        let idx = currentLocation.chapterIndex
+        guard idx >= 0, idx < chapters.count else { return }
+        let offset = currentCharOffset() ?? 0
+        startSpeaking(chapterIndex: idx, from: offset)
+        updateFloatingButton()
+    }
+
+    /// 完全退出听书：停音频，清理高亮/锁屏信息/自动续章
+    private func exitTTSListening() {
+        userStoppedTTS = true
+        tts.stop()
+        stopTTSWatch()
+        stopTTSProgressTimer()
+        speakingRange = nil
+        idleTickCount = 0
+        lastTTSPlaying = false
+        activeTTSPanel?.dismiss(animated: false)
+        activeTTSPanel = nil
+        if let sc = scrollContainer {
+            sc.updateSpeakingRange(nil, chapter: currentLocation.chapterIndex)
+        }
+        refreshVisiblePages()
+        hideTTSBar()
+        // 清掉锁屏媒体卡片和远程控制
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        let remote = MPRemoteCommandCenter.shared()
+        remote.nextTrackCommand.isEnabled = false
+        remote.previousTrackCommand.isEnabled = false
+        remote.playCommand.isEnabled = false
+        remote.pauseCommand.isEnabled = false
+        remote.togglePlayPauseCommand.isEnabled = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        saveProgress()
+        updateFloatingButton()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
     /// 右下角听书悬浮按钮（微信读书风格双圆）
     private func setupFloatingTTS() {
         let btn = TTSFloatingButton()
         btn.isHidden = true
         btn.onTap = { [weak self] in
-            self?.handleTTSOptionsTap()
+            self?.toggleFloatingTTS()
         }
         view.addSubview(btn)
         ttsFloatingButton = btn
@@ -1206,6 +1251,7 @@ final class ReaderViewController: UIViewController {
         center.nextTrackCommand.addTarget { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                guard self.tts.isSpeaking || self.tts.isPaused else { return }
                 let next = self.currentLocation.chapterIndex + 1
                 if next < self.chapters.count {
                     self.jumpToChapter(next, pageIndex: 0, continueTTS: true, autoContinue: true)
@@ -1218,6 +1264,7 @@ final class ReaderViewController: UIViewController {
         center.previousTrackCommand.addTarget { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                guard self.tts.isSpeaking || self.tts.isPaused else { return }
                 let prev = self.currentLocation.chapterIndex - 1
                 if prev >= 0 {
                     self.jumpToChapter(prev, pageIndex: 0, continueTTS: true, autoContinue: true)
@@ -1340,19 +1387,8 @@ final class ReaderViewController: UIViewController {
             self.stopTTSProgressTimer()
             // 不设置 userStoppedTTS、不 stopTTSWatch —— 否则章末不会自动续章
         }
-        // 显式关闭听书：才真正停止朗读
-        panel.onStopListening = { [weak self] in
-            guard let self = self else { return }
-            self.activeTTSPanel = nil
-            self.userStoppedTTS = true
-            self.stopTTSWatch()
-            self.stopTTSProgressTimer()
-            self.stopTTSProgressTimer()
-            self.tts.stop()
-            self.speakingRange = nil
-            self.hideTTSBar()
-            self.refreshVisiblePages()
-        }
+        // 面板内停止听书与「听」按钮共用完全退出逻辑
+        panel.onStopListening = { [weak self] in self?.exitTTSListening() }
         // 切换音色后立刻用新音色重读
         panel.onVoiceChanged = { [weak self, weak panel] voiceID in
             guard let self = self else { return }
@@ -1572,7 +1608,7 @@ final class ReaderViewController: UIViewController {
 
     /// 兜底续章：直接用章节文本启动朗读，不依赖布局是否已构建
     private func autoContinueToNextChapter() {
-        guard !userStoppedTTS else { return }
+        guard !userStoppedTTS, tts.isSpeaking || tts.isPaused else { return }
         let cur = currentLocation.chapterIndex
         let next = cur + 1
         AppLog.tts("[Watch] autoContinue cur=\(cur) next=\(next) total=\(chapters.count)")
@@ -1594,7 +1630,7 @@ final class ReaderViewController: UIViewController {
 
         // 3. 页面跳转放在朗读之后，避免任何 UI 异常打断朗读
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
+                guard let self = self, !self.userStoppedTTS, self.tts.isSpeaking || self.tts.isPaused else { return }
             if let sc = self.scrollContainer {
                 sc.jumpToChapter(next, page: 0)
             } else if let layout = self.layout(for: next) {
@@ -1672,15 +1708,8 @@ final class ReaderViewController: UIViewController {
     }
 
     @objc private func handleTTSStop() {
-        userStoppedTTS = true
-        stopTTSWatch()
-        UIApplication.shared.isIdleTimerDisabled = false
-        tts.stop()
-        speakingRange = nil
-        hideTTSBar()
-        refreshVisiblePages()
+        exitTTSListening()
     }
-
     // MARK: - 阅读时长与进度
 
     private func startReadingTimer() {

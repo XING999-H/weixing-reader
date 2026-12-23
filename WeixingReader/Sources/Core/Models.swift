@@ -174,7 +174,7 @@ enum ReaderFontFamily: String, Codable, CaseIterable {
         case .songti: return "宋体"
         case .kaiti: return "楷体"
         case .yuanti: return "圆体"
-        case .lanting: return "兰亭黑"
+        case .lanting: return "黑体"
         }
     }
 
@@ -186,7 +186,7 @@ enum ReaderFontFamily: String, Codable, CaseIterable {
         case .songti: return ["SongtiSC-Regular", "STSongti-SC-Regular", "STSong", "Songti SC"]
         case .kaiti: return ["KaitiSC-Regular", "STKaiti-SC-Regular", "STKaiti", "Kaiti SC"]
         case .yuanti: return ["YuantiSC-Regular", "STYuanti-SC-Regular", "STYuanti", "Yuanti SC"]
-        case .lanting: return ["PingFangSC-Medium", "PingFang SC"]
+        case .lanting: return ["PingFangSC-Medium", "PingFang SC", "HelveticaNeue-Medium"]
         }
     }
 
@@ -276,13 +276,13 @@ enum SpeechStyle: String, Codable, CaseIterable {
 }
 
 struct ReaderSettings: Codable {
-    var fontSize: CGFloat = 19
-    /// 默认使用仓耳今楷（微信读书字体）
-    var fontFamily: ReaderFontFamily = .cangerjinkai
-    var lineSpacing: CGFloat = 8
-    var paragraphSpacing: CGFloat = 12
+    var fontSize: CGFloat = 21
+    /// 默认使用黑体（贴近参考截图）；原有字体仍可在排版面板选择
+    var fontFamily: ReaderFontFamily = .lanting
+    var lineSpacing: CGFloat = 6
+    var paragraphSpacing: CGFloat = 21
     /// 首行缩进字数（0=顶格，2=缩进两字）
-    var firstLineIndent: CGFloat = 2
+    var firstLineIndent: CGFloat = 0
     /// 默认白色背景（微信读书「颜色」第 1 个）
     var themeIndex: Int = 0
     var pageTurnMode: PageTurnMode = .curl
@@ -293,6 +293,18 @@ struct ReaderSettings: Codable {
     /// 朗读风格（影响音调起伏）
     var speechStyle: SpeechStyle = .natural
 
+    /// 排版观感升级只迁移一次：保留此后的手动字号/字体/行距选择。
+    mutating func migrateLegacyTypographyIfNeeded() {
+        let key = "weixing.typography.screenshotLayout.v1"
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: key) { return }
+        defaults.set(true, forKey: key)
+        fontSize = 21
+        fontFamily = .lanting
+        lineSpacing = 6
+        paragraphSpacing = 21
+        firstLineIndent = 0
+    }
     /// 兼容旧版本设置：把「AI女声 2025A」这类占位音色名迁移到真实语音包 id
     mutating func migrateLegacyVoiceIfNeeded() {
         // 有效值

@@ -15,7 +15,11 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     var onChapterFinished: (() -> Void)?
     var onStateChanged: ((Bool) -> Void)?
 
+    /// 用户主动退出后，旧健康探测/重试不能偷偷重新开始播放
+    private(set) var isStopped = true
+
     var isSpeaking: Bool {
+        guard !isStopped else { return false }
         switch currentEngine {
         case .remote: return RemoteTTS.shared.playing
         case .local: return localPlaying
@@ -24,6 +28,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     }
 
     var isPaused: Bool {
+        guard !isStopped else { return false }
         switch currentEngine {
         case .remote: return RemoteTTS.shared.isPaused
         case .local: return LocalTTS.shared.isPaused
@@ -246,6 +251,8 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
                style: SpeechStyle = .natural,
                nextChapterText: String? = nil) {
         stop()
+        retryGeneration += 1
+        isStopped = false
         let nsText = chapterText as NSString
         guard nsText.length > 0 else { return }
         let offset = max(0, min(startOffset, nsText.length - 1))
@@ -267,7 +274,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
         // 1) 在线神经网络语音（先探测，不可达直接跳过）
         RemoteTTS.shared.isAvailable { [weak self] reachable in
-            guard let self = self else { return }
+            guard let self = self, !self.isStopped else { return }
             if reachable, self.startRemote(remaining) {
                 return
             }
@@ -278,6 +285,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
     /// 在线语音
     private func startRemote(_ text: String) -> Bool {
+        guard !isStopped else { return false }
         let started = RemoteTTS.shared.speak(
             text: text,
             voiceID: currentVoiceID,
@@ -341,14 +349,18 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
 
     /// 在线 TTS 失败时的重试（不降级到系统机械音）
     /// 先等 1 秒，重新探测服务器，可用则用在线/本地重读剩余内容
+    /// 每次停止/重新开始递增，作废停止前遗留的探测/重试
+    private var retryGeneration = 0
+
     private func retryRemoteAfterDelay(_ remaining: String) {
+        let generation = retryGeneration
         AppLog.tts("[TTS] remote failed, retry after 1s (no system fallback)")
         // 记录当前朗读进度，重试时从断点继续
         let offset = currentOffset
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            guard let self = self, self.isActive else { return }
+            guard let self = self, self.isActive, self.retryGeneration == generation else { return }
             RemoteTTS.shared.isAvailable { [weak self] reachable in
-                guard let self = self, self.isActive else { return }
+                guard let self = self, self.isActive, self.retryGeneration == generation else { return }
                 if reachable {
                     let ns = self.currentText as NSString
                     let safe = min(max(0, offset), max(0, ns.length - 1))
@@ -412,6 +424,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     }
 
     func stop() {
+        retryGeneration += 1
         RemoteTTS.shared.stop()
         LocalTTS.shared.stop()
         localPlaying = false
@@ -419,6 +432,8 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
             synthesizer.stopSpeaking(at: .immediate)
         }
         onStateChanged?(false)
+        isStopped = true
+        currentEngine = .system
     }
 
     func togglePause() {

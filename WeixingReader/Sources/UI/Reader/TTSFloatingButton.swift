@@ -6,7 +6,7 @@ import UIKit
 ///   │    ⬤听    │   单个蓝色圆 + 白色「听」字，带柔和阴影
 ///   └───────────┘
 ///
-/// 点击进入听书全屏面板；朗读中图标变为暂停符号。
+/// 点击「听」直接播放；听书中再点一次退出听书。暂停与切换音色在听书面板操作。
 final class TTSFloatingButton: UIView {
 
     /// 点击
@@ -72,10 +72,20 @@ final class TTSFloatingButton: UIView {
     }
 
     private func updateIcon() {
-        label.text = isSpeaking ? "⏸" : "听"
+        label.text = "听"
         circle.backgroundColor = isSpeaking
-            ? UIColor(hex: 0x2B7FE8, alpha: 0.92)
+            ? UIColor(hex: 0x215FCF)
             : UIColor(hex: 0x2B7FE8)
+    }
+
+    override var accessibilityLabel: String? {
+        get { isSpeaking ? "退出听书" : "开始听书" }
+        set { }
+    }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { .button }
+        set { }
     }
 
     @objc private func handleTap() {
