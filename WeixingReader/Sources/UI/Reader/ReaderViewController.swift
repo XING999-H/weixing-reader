@@ -1537,7 +1537,13 @@ final class ReaderViewController: UIViewController {
                 RemoteTTS.shared.forceFinishIfNeeded()
             }
 
-            let nowPlaying = self.tts.isSpeaking || self.tts.isPaused
+            // 暂停中：不计时空闲，不触发续章（等 resume 后继续）
+            if self.tts.isPaused {
+                self.idleTickCount = 0
+                self.lastTTSPlaying = false
+                return
+            }
+            let nowPlaying = self.tts.isSpeaking
             if nowPlaying {
                 self.idleTickCount = 0
                 self.lastTTSPlaying = true
@@ -1609,7 +1615,8 @@ final class ReaderViewController: UIViewController {
     }
 
     private func handleTTSRange(_ range: NSRange) {
-        guard tts.isSpeaking || tts.isPaused else { return }
+        // 只在真正播放中才高亮/翻页；暂停后不再跟随
+        guard tts.isSpeaking && !tts.isPaused else { return }
         speakingRange = range
         // 每句刷新锁屏信息（进度/章节）
         updateNowPlaying()

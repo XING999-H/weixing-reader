@@ -57,7 +57,7 @@ final class RemoteTTS: NSObject {
 
     private var player: AVAudioPlayer?
     private var isPlaying = false
-    private var isPaused = false
+    private(set) var isPaused = false
 
     // MARK: - 会话状态
 
@@ -499,6 +499,8 @@ final class RemoteTTS: NSObject {
 
     private func requestAndPlay(index: Int, mySession: Int) {
         guard session == mySession, index < sentences.count else { return }
+        // 暂停期间不自动请求/播放下一句
+        guard !isPaused else { return }
         currentIndex = index
         prefetchWindow(from: index)
         if cache[index] != nil {
@@ -511,6 +513,7 @@ final class RemoteTTS: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self = self, self.session == mySession,
                       index == self.currentIndex else { return }
+                guard !self.isPaused else { return }
                 if let p = self.player, p.isPlaying { return }
                 AppLog.tts("[TTS] watchdog index=\(index)")
                 if self.cache[index] != nil {
@@ -525,6 +528,8 @@ final class RemoteTTS: NSObject {
     private func playIfReady(index: Int) {
         guard index == currentIndex,
               let data = cache[index] else { return }
+        // 暂停状态绝不自动恢复播放（否则暂停后仍会高亮翻页）
+        if isPaused { return }
         // 只有确实有播放器在播时才跳过（避免竞态卡死）
         if let p = player, p.isPlaying { return }
         cache.removeValue(forKey: index)
@@ -553,6 +558,8 @@ final class RemoteTTS: NSObject {
     }
 
     private func finishAll() {
+        // 暂停期间不算读完
+        if isPaused { return }
         AppLog.tts("[TTS] finishAll called isPlaying=\(isPlaying) currentIndex=\(currentIndex) count=\(sentences.count) hasCallback=\(onFinished != nil)")
         guard isPlaying || currentIndex < sentences.count else {
             AppLog.tts("[TTS] finishAll guard blocked")

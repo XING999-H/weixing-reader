@@ -53,6 +53,8 @@ final class LocalTTS {
     private var audioEngine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
     private var isPlaying = false
+    /// 是否处于暂停状态（可读）
+    var isPaused: Bool { !isPlaying }
 
     // MARK: - 可用性
 

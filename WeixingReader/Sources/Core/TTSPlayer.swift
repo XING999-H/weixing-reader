@@ -23,7 +23,13 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         }
     }
 
-    var isPaused: Bool { synthesizer.isPaused }
+    var isPaused: Bool {
+        switch currentEngine {
+        case .remote: return RemoteTTS.shared.isPaused
+        case .local: return LocalTTS.shared.isPaused
+        case .system: return synthesizer.isPaused
+        }
+    }
 
     /// 当前使用的音源
     enum Engine { case remote, local, system }
