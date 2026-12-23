@@ -379,7 +379,9 @@ final class ReaderPageView: UIView {
         // 整章模式下滚动由 UIScrollView 负责，不需要额外偏移
         let extraOffset: CGFloat = wholeChapterMode ? 0 : scrollOffset
         // 章节标题占用的额外高度（让正文整体下移，与标题不重叠）
-        let titleOffset: CGFloat = (wholeChapterMode || showChapterTitle) ? ReaderPageView.chapterTitleHeight : 0
+        // 带大标题的根页面（单页首页/滚动章节顶部）都为标题区留足高度
+        let hasChapterTitle = showChapterTitle || (!wholeChapterMode && pageIndex == 0)
+        let titleOffset: CGFloat = hasChapterTitle ? ReaderPageView.chapterTitleHeight : 0
         return titleOffset + layout.metrics.insets.top + (page.pageTop - lineTop) + layout.ascents[lineIndex] - extraOffset
     }
 
@@ -446,10 +448,9 @@ final class ReaderPageView: UIView {
         // 整章模式裁剪到整个视图高度，普通模式裁剪到单页内容区
         let clipH = wholeChapterMode ? (flippedHeight - insets.top) : content.height
         let clipRect = CGRect(x: insets.left,
-                              y: flippedHeight - insets.top - clipH,
+                              y: insets.bottom,
                               width: content.width,
                               height: clipH)
-        context.clip(to: clipRect)
 
         drawRanges(in: layout, page: page, context: context)
 
