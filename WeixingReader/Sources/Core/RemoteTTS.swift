@@ -207,7 +207,7 @@ final class RemoteTTS: NSObject {
         sentenceBatch = buildBatchIndex()
         // 导入预取好的下一章音频（跨章无缝）
         if !nextChapterCache.isEmpty, !nextChapterSentences.isEmpty {
-            let matched = nextChapterSentences.count == sentences.count
+                let matched = (nextChapterText ?? "") == text
             if matched {
                 cache = nextChapterCache
                 retryCount.removeAll()
