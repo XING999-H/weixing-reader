@@ -64,7 +64,7 @@ final class ReaderSelectionMenu: UIView {
 /// 微信读书风格目录面板
 /// 顶部：搜索框 + 「目录」「Ai 大纲」分段
 /// 列表：章节名 + 页码 + 当前读到标记
-final class ReaderCatalogPanel: ReaderBottomPanel {
+final class ReaderCatalogPanel: ReaderBottomPanel, UISearchBarDelegate {
 
     /// 选择章节
     var onSelectChapter: ((Int) -> Void)?
@@ -74,9 +74,9 @@ final class ReaderCatalogPanel: ReaderBottomPanel {
     override class var preferredHeight: CGFloat { 520 }
 
     private let searchBar = UISearchBar()
-    private let segmented = ReaderSegmentedControl(titles: ["目录", "Ai 大纲"])
+    private let segmented = ReaderSegmentedControl(titles: ["目录", "书签", "划线"])
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let bookTitleLabel = UILabel()
+    private let emptyLabel = UILabel()
 
     private var chapterTitles: [String] = []
     private var currentChapter: Int = 0
@@ -84,7 +84,18 @@ final class ReaderCatalogPanel: ReaderBottomPanel {
     private var highlights: [Highlight] = []
     private var theme: ReaderTheme = Theme.readerTheme(at: 0)
     private var currentTab: Int = 0
-    private var panelTitle: String = "目录"
+    private var searchText: String = ""
+    private var visibleChapters: [Int] = []
+
+    /// 搜索过滤后的章节下标
+    private var filteredChapterIndices: [Int] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return Array(0..<chapterTitles.count) }
+        return chapterTitles.enumerated().compactMap { $0.element.lowercased().contains(q) ? $0.offset : nil }
+    }
+
+    private var sortedBookmarks: [Bookmark] { bookmarks.sorted { $0.createdAt > $1.createdAt } }
+    private var sortedHighlights: [Highlight] { highlights.sorted { $0.createdAt > $1.createdAt } }
 
     func configure(theme: ReaderTheme,
                    chapterTitles: [String],
@@ -98,21 +109,21 @@ final class ReaderCatalogPanel: ReaderBottomPanel {
         self.currentChapter = currentChapter
         self.bookmarks = bookmarks
         self.highlights = highlights
-        self.panelTitle = panelTitle
-        bookTitleLabel.text = bookTitle
         buildUI()
-        tableView.reloadData()
+        refresh()
     }
 
     private func buildUI() {
         if searchBar.superview == nil {
-            searchBar.placeholder = "搜本书"
+            searchBar.placeholder = "搜索章节"
             searchBar.searchBarStyle = .minimal
             searchBar.backgroundImage = UIImage()
+            searchBar.delegate = self
+            searchBar.returnKeyType = .search
             contentContainer.addSubview(searchBar)
             segmented.onSelect = { [weak self] idx in
                 self?.currentTab = idx
-                self?.tableView.reloadData()
+                self?.refresh()
             }
             contentContainer.addSubview(segmented)
             tableView.dataSource = self
@@ -120,16 +131,24 @@ final class ReaderCatalogPanel: ReaderBottomPanel {
             tableView.separatorInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
             tableView.register(ReaderCatalogCell.self, forCellReuseIdentifier: "cell")
             tableView.backgroundColor = .clear
-            tableView.rowHeight = 52
+            tableView.keyboardDismissMode = .onDrag
             contentContainer.addSubview(tableView)
+            emptyLabel.text = "这里还没有内容"
+            emptyLabel.textAlignment = .center
+            emptyLabel.font = Fonts.regular(14)
+            emptyLabel.textColor = UIColor(hex: 0xB2B2B6)
+            contentContainer.addSubview(emptyLabel)
         }
-        tableView.reloadData()
     }
 
-    func selectTab(_ index: Int) {
-        currentTab = index
-        segmented.setSelected(index, animated: false)
+    private func refresh() {
+        visibleChapters = filteredChapterIndices
         tableView.reloadData()
+        let empty = (currentTab == 0 && visibleChapters.isEmpty) || (currentTab == 1 && bookmarks.isEmpty) || (currentTab == 2 && highlights.isEmpty)
+        emptyLabel.isHidden = !empty
+        if currentTab == 1 { emptyLabel.text = "还没有书签，点顶部书签图标即可添加" }
+        else if currentTab == 2 { emptyLabel.text = "还没有划线或想法，长按正文即可划线" }
+        else { emptyLabel.text = visibleChapters.isEmpty ? "没有找到相关章节" : "" }
     }
 
     override func layoutContent() {
@@ -137,22 +156,54 @@ final class ReaderCatalogPanel: ReaderBottomPanel {
         searchBar.frame = CGRect(x: 8, y: 0, width: w * 0.5 - 8, height: 40)
         segmented.frame = CGRect(x: w * 0.5, y: 6, width: w * 0.5 - 16, height: 32)
         tableView.frame = CGRect(x: 0, y: 48, width: w, height: contentContainer.bounds.height - 48)
+        emptyLabel.frame = CGRect(x: 24, y: 48 + (contentContainer.bounds.height - 48) / 2 - 30, width: w - 48, height: 60)
+    }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        self.searchText = searchText
+        refresh()
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.resignFirstResponder()
+        refresh()
     }
 }
 
 extension ReaderCatalogPanel: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        chapterTitles.count
+        switch currentTab {
+        case 1: return bookmarks.count
+        case 2: return highlights.count
+        default: return filteredChapterIndices.count
+        }
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
-        let isCurrent = indexPath.row == currentChapter
         var config = cell.defaultContentConfiguration()
-        config.text = chapterTitles[indexPath.row]
-        config.textProperties.font = isCurrent ? Fonts.medium(15) : Fonts.regular(15)
-        config.textProperties.color = isCurrent ? UIColor(hex: 0x2B7FE8) : UIColor(hex: 0x1A1A1A)
+        config.textProperties.color = UIColor(hex: 0x1A1A1A)
+        config.secondaryTextProperties.color = UIColor(hex: 0x8A8A8E)
+        config.secondaryTextProperties.font = Fonts.regular(12)
+        switch currentTab {
+        case 1:
+            let b = sortedBookmarks[indexPath.row]
+            config.text = b.chapterTitle
+            config.secondaryText = b.excerpt
+            config.textProperties.font = Fonts.regular(15)
+        case 2:
+            let h = sortedHighlights[indexPath.row]
+            config.text = h.text
+            config.secondaryText = (h.note?.isEmpty == false ? "想法：" + h.note! : "第 \(h.chapterIndex + 1) 节")
+            config.textProperties.font = Fonts.regular(15)
+        default:
+            let idx = filteredChapterIndices[indexPath.row]
+            let isCurrent = idx == currentChapter
+            config.text = chapterTitles[idx]
+            config.textProperties.font = isCurrent ? Fonts.medium(15) : Fonts.regular(15)
+            config.textProperties.color = isCurrent ? UIColor(hex: 0x2B7FE8) : UIColor(hex: 0x1A1A1A)
+        }
         cell.contentConfiguration = config
         cell.backgroundColor = .clear
         cell.accessoryType = .none
@@ -162,7 +213,17 @@ extension ReaderCatalogPanel: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        onSelectChapter?(indexPath.row)
+        switch currentTab {
+        case 1:
+            guard indexPath.row < bookmarks.count else { return }
+            onSelectBookmark?(sortedBookmarks[indexPath.row])
+        case 2:
+            guard indexPath.row < highlights.count else { return }
+            onSelectHighlight?(sortedHighlights[indexPath.row])
+        default:
+            guard indexPath.row < filteredChapterIndices.count else { return }
+            onSelectChapter?(filteredChapterIndices[indexPath.row])
+        }
     }
 }
 

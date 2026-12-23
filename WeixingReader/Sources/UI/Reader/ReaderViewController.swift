@@ -426,7 +426,7 @@ final class ReaderViewController: UIViewController {
         }
     }
 
-    private func jumpToChapter(_ chapterIndex: Int, pageIndex: Int, continueTTS: Bool, autoContinue: Bool = false) {
+    private func jumpToChapter(_ chapterIndex: Int, pageIndex: Int, continueTTS: Bool, autoContinue: Bool = false, from startOffset: Int = 0) {
         guard chapterIndex >= 0, chapterIndex < chapters.count,
               let layout = layout(for: chapterIndex) else {
             AppLog.tts("[Jump] ABORT ch=\(chapterIndex) count=\(chapters.count) metrics=\(pageMetrics != nil)")
@@ -445,7 +445,7 @@ final class ReaderViewController: UIViewController {
             refreshVisiblePages()
             if continueTTS, autoContinue || tts.isSpeaking || tts.isPaused {
                 let wasPaused = tts.isPaused
-                startSpeaking(chapterIndex: chapterIndex, from: 0)
+                startSpeaking(chapterIndex: chapterIndex, from: startOffset)
                 if wasPaused && !autoContinue { tts.pause() }
             }
             return
@@ -461,7 +461,7 @@ final class ReaderViewController: UIViewController {
         prefetchNeighbors()
         if continueTTS, autoContinue || tts.isSpeaking || tts.isPaused {
             let wasPaused = tts.isPaused
-            startSpeaking(chapterIndex: chapterIndex, from: 0)
+            startSpeaking(chapterIndex: chapterIndex, from: startOffset)
             if wasPaused && !autoContinue { tts.pause() }
         }
     }
@@ -889,7 +889,7 @@ final class ReaderViewController: UIViewController {
     private func jump(toChapter chapterIndex: Int, charOffset: Int, continueTTS: Bool) {
         guard chapterIndex >= 0, chapterIndex < chapters.count, let layout = layout(for: chapterIndex) else { return }
         let pageIndex = layout.pageIndex(containingCharOffset: charOffset)
-        jumpToChapter(chapterIndex, pageIndex: pageIndex, continueTTS: continueTTS)
+        jumpToChapter(chapterIndex, pageIndex: pageIndex, continueTTS: continueTTS, from: max(0, charOffset))
     }
 
     // MARK: - 进度
@@ -1874,9 +1874,11 @@ final class ReaderViewController: UIViewController {
               currentLocation.pageIndex < layout.pages.count else { return }
         lastProgressSave = Date()
         let page = layout.pages[currentLocation.pageIndex]
+        // 听书时记录到当前朗读字符，重新打开可继续接近原位置；纯阅读记录页首
+        let offsetToSave = listeningActive ? currentSpokenOffset() : page.charStart
         LibraryStore.shared.updateProgress(bookID: book.id,
                                            chapterIndex: currentLocation.chapterIndex,
-                                           charOffset: page.charStart)
+                                           charOffset: offsetToSave)
     }
 }
 
