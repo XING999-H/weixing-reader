@@ -92,6 +92,22 @@ final class ReaderViewController: UIViewController {
                                                selector: #selector(handleAppWillResignActive),
                                                name: UIApplication.willTerminateNotification,
                                                object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAudioSessionInterruption(_:)),
+                                               name: AVAudioSession.interruptionNotification,
+                                               object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAudioSessionInterruption(_:)),
+                                               name: AVAudioSession.mediaServicesWereResetNotification,
+                                               object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAppDidEnterBackground),
+                                               name: UIApplication.didEnterBackgroundNotification,
+                                               object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAppWillEnterForeground),
+                                               name: UIApplication.willEnterForegroundNotification,
+                                               object: nil)
     }
 
     @objc private func handleAppWillResignActive() {
@@ -1161,6 +1177,8 @@ final class ReaderViewController: UIViewController {
     /// 完全退出听书：停音频，清理高亮/锁屏信息/自动续章
     private func exitTTSListening() {
         userStoppedTTS = true
+        wasPlayingBeforeInterruption = false
+        endAudioBackgroundTask()
         tts.stop()
         stopTTSWatch()
         stopTTSProgressTimer()
@@ -1191,7 +1209,7 @@ final class ReaderViewController: UIViewController {
     /// 右下角听书悬浮按钮（微信读书风格双圆）
     private func setupFloatingTTS() {
         let btn = TTSFloatingButton()
-        btn.isHidden = true
+        btn.isHidden = false
         btn.onTap = { [weak self] in
             self?.toggleFloatingTTS()
         }
@@ -1202,6 +1220,7 @@ final class ReaderViewController: UIViewController {
     /// 用 TTS 状态更新悬浮按钮
     private func updateFloatingButton() {
         guard let btn = ttsFloatingButton else { return }
+        btn.isHidden = false
         btn.isSpeaking = tts.isSpeaking && !tts.isPaused
     }
 
@@ -1312,6 +1331,81 @@ final class ReaderViewController: UIViewController {
                                                object: nil)
     }
 
+    /// 系统级音频中断（通话、其他 App 占用音频、媒体服务重置）
+    /// 锁屏进入后台不视为用户停止：保留朗读会话，并在中断结束时从原断点继续。
+    @objc private func handleAudioSessionInterruption(_ note: Notification) {
+        guard tts.isSpeaking || tts.isPaused, !userStoppedTTS else { return }
+        if note.name == AVAudioSession.mediaServicesWereResetNotification {
+            activateAudioSession()
+            let idx = currentLocation.chapterIndex
+            let offset = currentOffsetForResume()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self = self, !self.userStoppedTTS else { return }
+                self.startSpeaking(chapterIndex: idx, from: offset)
+            }
+            return
+        }
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        if type == .began {
+            wasPlayingBeforeInterruption = (tts.isSpeaking && !tts.isPaused)
+            tts.pause()
+            activeTTSPanel?.isPlaying = false
+            activeTTSPanel?.updatePlayIcon()
+        } else if type == .ended {
+            let optsRaw = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+            let opts = AVAudioSession.InterruptionOptions(rawValue: optsRaw)
+            if opts.contains(.shouldResume) || wasPlayingBeforeInterruption, !userStoppedTTS {
+                activateAudioSession()
+                tts.resume()
+                activeTTSPanel?.isPlaying = true
+                activeTTSPanel?.updatePlayIcon()
+                // 若中断期间播放器已终止，从当前朗读位置重新接上
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                    guard let self = self, !self.userStoppedTTS else { return }
+                    if !self.tts.isSpeaking && !self.tts.isPaused {
+                        let idx = self.currentLocation.chapterIndex
+                        self.startSpeaking(chapterIndex: idx, from: self.currentOffsetForResume())
+                    }
+                }
+            }
+        }
+    }
+
+    /// 锁屏/后台：保持音频会话有效，并申请临时后台时间继续预取。
+    @objc private func handleAppDidEnterBackground() {
+        guard tts.isSpeaking || tts.isPaused, !userStoppedTTS else { return }
+        activateAudioSession()
+        beginAudioBackgroundTaskIfNeeded()
+        RemoteTTS.shared.ensureBackgroundPrefetch()
+    }
+
+    @objc private func handleAppWillEnterForeground() {
+        endAudioBackgroundTask()
+    }
+
+    private var audioBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    private func beginAudioBackgroundTaskIfNeeded() {
+        guard audioBackgroundTask == .invalid else { return }
+        audioBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "WeixingReaderTTS") { [weak self] in
+            self?.endAudioBackgroundTask()
+        }
+    }
+
+    private func endAudioBackgroundTask() {
+        guard audioBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(audioBackgroundTask)
+        audioBackgroundTask = .invalid
+    }
+
+    /// 当前句的原始正文字符偏移（不含章节名前缀）
+    private func currentOffsetForResume() -> Int {
+        guard let r = speakingRange else {
+            return currentCharOffset() ?? 0
+        }
+        return max(0, r.location)
+    }
     @objc private func handleAudioRouteChange(_ note: Notification) {
         // routeChangeReason 来自通知的 userInfo，不是 AVAudioSession 属性
         guard let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
@@ -1535,6 +1629,8 @@ final class ReaderViewController: UIViewController {
     private var idleTickCount = 0
     /// 用户是否主动停止了朗读（主动停止不续读）
     private var userStoppedTTS = false
+    /// 中断前是否在播放（用于中断结束恢复；用户主动暂停不自动恢复）
+    private var wasPlayingBeforeInterruption = false
 
     private func startTTSProgressTimer() {
         ttsProgressTimer?.invalidate()

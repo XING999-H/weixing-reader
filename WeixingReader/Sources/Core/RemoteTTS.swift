@@ -282,7 +282,6 @@ final class RemoteTTS: NSObject {
                 self.lastProbeAt = Date()
                 if !ok {
                     AppLog.tts("[TTS] probe failed after \(self.probeAttempt) attempts -> fallback")
-                    self.onFallback?()
                     return
                 }
                 // 首句音频已在并行请求中，这里只补充其余预取
@@ -384,6 +383,12 @@ final class RemoteTTS: NSObject {
         }.resume()
     }
 
+    /// 后台预取：未暂停且会话有效时主动补足接下来的句子。
+    func ensureBackgroundPrefetch() {
+        guard session > 0, !isPaused, !sentences.isEmpty else { return }
+        prefetchWindow(from: max(0, currentIndex))
+    }
+
     private func prefetchWindow(from index: Int) {
         guard index >= 0, index < sentences.count, !sentenceBatch.isEmpty else { return }
         let cur = sentenceBatch[min(index, sentenceBatch.count - 1)]
@@ -396,6 +401,7 @@ final class RemoteTTS: NSObject {
 
     /// 预取指定批次的句子
     private func prefetchBatch(_ batch: Int, from startOffset: Int) {
+        guard !isPaused else { return }
         guard !sentenceBatch.isEmpty else { return }
         let start = max(0, startOffset)
         for i in start..<sentenceBatch.count where sentenceBatch[i] == batch {
@@ -468,31 +474,21 @@ final class RemoteTTS: NSObject {
                     let tries = (self.retryCount[index] ?? 0) + 1
                     self.retryCount[index] = tries
                     AppLog.tts("[TTS] audio[\(index)] FAIL status=\(status) tries=\(tries)")
-
-                    if tries <= self.maxRetries {
-                        let delay = Double(tries) * 0.8
-                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                            guard self.session == mySession else { return }
-                            // 最后一次重试时换备用音色（避免同一音色连续失败）
-                            if tries == self.maxRetries {
-                                let backup = self.backupVoice(for: self.sessionVoice)
-                                if !backup.isEmpty {
-                                    AppLog.tts("[TTS] retry[\(index)] with backup voice=\(backup)")
-                                    self.requestAudio(at: index, voiceOverride: backup)
-                                    return
-                                }
-                            }
-                            self.requestAudio(at: index)
-                        }
-                    } else {
-                        DispatchQueue.main.async {
-                            guard self.session == mySession else { return }
-                            if index == self.currentIndex {
-                                AppLog.tts("[TTS] giving up -> fallback")
-                                self.markUnreachable()
-                                self.onFallback?()
+                    AppLog.tts("[TTS] audio[\(index)] retrying in background; do NOT stop other sentences")
+                    // 在线朗读不应因为一次超时而被整段打断：按退避继续从当前句重试，
+                    // 前几次正常用主音色，之后轮用同语言的备用音色。
+                    let delay = min(6.0, 0.5 + Double(min(tries, 8)) * 0.55)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        guard self.session == mySession, !self.isPaused else { return }
+                        self.markUnreachable()
+                        if tries >= self.maxRetries {
+                            let backup = self.backupVoice(for: self.sessionVoice)
+                            if !backup.isEmpty, tries % 2 == 0 {
+                                self.requestAudio(at: index, voiceOverride: backup)
+                                return
                             }
                         }
+                        self.requestAudio(at: index)
                     }
                 }
             }
@@ -555,7 +551,12 @@ final class RemoteTTS: NSObject {
         } catch {
             AppLog.tts("[TTS] AVAudioPlayer init failed: \(error.localizedDescription)")
             markUnreachable()
-            onFallback?()
+            let retryIndex = index
+            let retrySession = session
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self = self, self.session == retrySession else { return }
+                self.requestAudio(at: retryIndex)
+            }
         }
     }
 
@@ -712,7 +713,12 @@ extension RemoteTTS: AVAudioPlayerDelegate {
         AppLog.tts("[TTS] decode error: \(error?.localizedDescription ?? "-")")
         isPlaying = false
         DispatchQueue.main.async { [weak self] in
-            self?.onFallback?()
+            // 仅重试当前句，不停止整个朗读链；将坏块丢弃并重新请求。
+            guard let self = self else { return }
+            self.isPlaying = false
+            let retryIndex = self.currentIndex
+            self.cache.removeValue(forKey: retryIndex)
+            self.requestAudio(at: retryIndex)
         }
     }
 }
