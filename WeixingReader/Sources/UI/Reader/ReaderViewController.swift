@@ -1527,7 +1527,8 @@ final class ReaderViewController: UIViewController {
             self.restartSpeakingAtCurrentPosition()
             panel?.isPlaying = self.tts.isSpeaking && !self.tts.isPaused
             panel?.updatePlayIcon()
-        }        panel.onTogglePlay = { [weak self, weak panel] in
+        }
+        panel.onTogglePlay = { [weak self, weak panel] in
             guard let self = self, let panel = panel else { return }
             if self.tts.isSpeaking && !self.tts.isPaused {
                 self.tts.pause()
