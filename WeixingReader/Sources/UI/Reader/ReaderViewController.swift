@@ -451,8 +451,6 @@ final class ReaderViewController: UIViewController {
     }
 
     private func turnPage(forward: Bool) {
-        // 翻页触感反馈（轻微）
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         guard let pvc = pageViewController,
               let current = pvc.viewControllers?.first as? ReaderPageViewController else { return }
         let target = forward ? pageAfter(current.location) : pageBefore(current.location)
@@ -1298,7 +1296,6 @@ final class ReaderViewController: UIViewController {
         UIApplication.shared.isIdleTimerDisabled = false
         saveProgress()
         updateFloatingButton()
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     /// 右下角听书悬浮按钮（微信读书风格双圆）
@@ -1591,8 +1588,6 @@ final class ReaderViewController: UIViewController {
                   style: settings.speechStyle,
                   chapterTitle: chapters[chapterIndex].title,
                   nextChapterText: (chapterIndex + 1 < chapters.count) ? chapters[chapterIndex + 1].text : nil)
-        // 轻触感 + 提示
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         // 刷新锁屏信息（章节切换后更新）
         updateNowPlaying()
         // 启动兜底监测（防止 onChapterFinished 回调失效）

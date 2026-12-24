@@ -100,8 +100,6 @@ final class TTSFloatingButton: UIView {
         let t = g.translation(in: parent)
         switch g.state {
         case .began:
-            // 轻触反馈，表示已拿起
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .changed:
             // 跟随手指移动：直接改 center，并用透明度提示拖拽中
             center = CGPoint(x: center.x + t.x, y: center.y + t.y)
@@ -109,7 +107,6 @@ final class TTSFloatingButton: UIView {
             alpha = 0.92
             onDrag?(center)
         case .ended, .cancelled:
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             onDragEnd?(center)
         default:
             break
