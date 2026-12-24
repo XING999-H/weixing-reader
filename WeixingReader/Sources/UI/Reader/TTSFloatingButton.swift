@@ -11,6 +11,10 @@ final class TTSFloatingButton: UIView {
 
     /// 点击
     var onTap: (() -> Void)?
+    /// 拖拽结束（松手）回调，坐标为相对父视图中心
+    var onDragEnd: ((CGPoint) -> Void)?
+    /// 拖拽中回调（坐标相对父视图中心）
+    var onDrag: ((CGPoint) -> Void)?
 
     private let circle = UIView()
     private let label = UILabel()
@@ -50,6 +54,9 @@ final class TTSFloatingButton: UIView {
         // 点击热区
         tapButton.backgroundColor = .clear
         tapButton.addTarget(self, action: #selector(handleTap), for: .touchUpInside)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        tapButton.addGestureRecognizer(pan)
         addSubview(tapButton)
 
         // 阴影
@@ -88,6 +95,26 @@ final class TTSFloatingButton: UIView {
         set { }
     }
 
+    @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+        guard let parent = superview else { return }
+        let t = g.translation(in: parent)
+        switch g.state {
+        case .began:
+            // 轻触反馈，表示已拿起
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .changed:
+            // 跟随手指移动：直接改 center，并用透明度提示拖拽中
+            center = CGPoint(x: center.x + t.x, y: center.y + t.y)
+            g.setTranslation(.zero, in: parent)
+            alpha = 0.92
+            onDrag?(center)
+        case .ended, .cancelled:
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onDragEnd?(center)
+        default:
+            break
+        }
+    }
     @objc private func handleTap() {
         onTap?()
     }

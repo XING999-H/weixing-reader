@@ -120,8 +120,7 @@ final class ShelfViewController: UIViewController {
     }
 
     private func openReader(_ book: Book) {
-        let reader = ReaderViewController(book: book)
-        navigationController?.pushViewController(reader, animated: true)
+        ReaderViewController.open(book: book, from: navigationController)
     }
 
     @objc private func showSearch() {

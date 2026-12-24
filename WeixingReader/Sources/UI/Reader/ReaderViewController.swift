@@ -54,6 +54,34 @@ final class ReaderViewController: UIViewController {
     private var lastProgressSave = Date()
     private let tts = TTSPlayer()
 
+    /// 正在听书的阅读页实例：切回书架/阅读被打断后仍保留，音频继续，重新打开同一本时复用
+    private static var retainedListeningReader: ReaderViewController?
+
+    /// 统一打开阅读页：若这本书正在听书，复用原实例继续播放；打开别的书时先停止旧听书
+    static func open(book: Book, from nav: UINavigationController?) {
+        guard let nav = nav else { return }
+        if let retained = retainedListeningReader {
+            if retained.book.id == book.id {
+                if nav.topViewController !== retained {
+                    nav.pushViewController(retained, animated: true)
+                }
+                return
+            }
+            retained.finishListeningForBookSwitch()
+        }
+        let reader = ReaderViewController(book: book)
+        nav.pushViewController(reader, animated: true)
+    }
+
+    /// 换书时彻底停止上一个阅读页的听书并释放引用
+    private func finishListeningForBookSwitch() {
+        if listeningActive {
+            exitTTSListening()
+        }
+        if ReaderViewController.retainedListeningReader === self {
+            ReaderViewController.retainedListeningReader = nil
+        }
+    }
     init(book: Book) {
         self.book = book
         self.currentTheme = Theme.readerTheme(at: LibraryStore.shared.settings.themeIndex)
@@ -129,16 +157,18 @@ final class ReaderViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setNavigationBarHidden(true, animated: animated)
+        updateBarsContent()
+        updateFloatingButton()
+        updateNowPlaying()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         navigationController?.setNavigationBarHidden(false, animated: animated)
         saveProgress()
-        // 支持后台播放：App 退到后台时继续朗读
-        // 只有真正离开阅读页（被 pop 或 dismiss）才停止
-        if isMovingFromParent || isBeingDismissed {
-            userStoppedTTS = true
+        // 听书时离开阅读页（返回书架等）不中断播放：实例由 retainedListeningReader 持有，
+        // 再次打开同一本书会复用。只有点击「听」退出/读完全书/切换其他书时才真正停止。
+        if !listeningActive, isMovingFromParent || isBeingDismissed {
             stopTTSWatch()
             tts.stop()
             speakingRange = nil
@@ -535,16 +565,18 @@ final class ReaderViewController: UIViewController {
         // 底部栏顶部位置（底部栏高 = safeBottom + 56）
         let bottomBarTop = height - safeBottom - 56
 
-        // 右下角听书悬浮按钮（ttsBar 显示时继续上移避免被盖住）
+        // 听书悬浮按钮：可拖拽，位置记住（相对屏幕比例）
         if let btn = ttsFloatingButton {
             let bw: CGFloat = 48
             let bh: CGFloat = 48
-            var btnBottom = bottomBarTop - 16
-            // ttsBar 已移除，无需避让
-            btn.frame = CGRect(x: width - bw - 16,
-                               y: btnBottom - bh,
-                               width: bw, height: bh)
-            // 悬浮按钮常驻显示（微信读书的听书按钮始终可见）
+            let defaultX = width - bw - 16
+            let defaultY = bottomBarTop - 16 - bh
+            let saved = UserDefaults.standard.dictionary(forKey: "weixing.tts.floating.pos")
+            var centerX = saved?["x"] as? CGFloat ?? (defaultX + bw / 2)
+            var centerY = saved?["y"] as? CGFloat ?? (defaultY + bh / 2)
+            centerX = min(max(centerX, bw / 2 + 8), width - bw / 2 - 8)
+            centerY = min(max(centerY, safeTop + bw / 2 + 4), height - safeBottom - bw / 2 - 8)
+            btn.frame = CGRect(x: centerX - bw / 2, y: centerY - bh / 2, width: bw, height: bh)
             view.bringSubviewToFront(btn)
         }
         topBar.frame = CGRect(x: 0, y: 0, width: width, height: safeTop + 52)
@@ -1237,6 +1269,9 @@ final class ReaderViewController: UIViewController {
     private func exitTTSListening() {
         userStoppedTTS = true
         listeningActive = false
+        if ReaderViewController.retainedListeningReader === self {
+            ReaderViewController.retainedListeningReader = nil
+        }
         wasPlayingBeforeInterruption = false
         endAudioBackgroundTask()
         tts.stop()
@@ -1274,10 +1309,30 @@ final class ReaderViewController: UIViewController {
         btn.onTap = { [weak self] in
             self?.toggleFloatingTTS()
         }
+        btn.onDragEnd = { [weak self] center in
+            self?.snapFloatingButton(to: center)
+        }
         view.addSubview(btn)
         ttsFloatingButton = btn
     }
 
+    /// 悬浮「听」拖拽松手：吸附到最近的左右边缘，记住位置（上下保留但钳制在屏幕内）
+    private func snapFloatingButton(to center: CGPoint) {
+        guard let btn = ttsFloatingButton else { return }
+        let width = view.bounds.width
+        let height = view.bounds.height
+        let safeTop = view.safeAreaInsets.top
+        let safeBottom = view.safeAreaInsets.bottom
+        let bw: CGFloat = 48
+        let bh: CGFloat = 48
+        let snapX = (center.x < width / 2) ? (bw / 2 + 8) : (width - bw / 2 - 8)
+        let clampedY = min(max(center.y, safeTop + bh / 2 + 4), height - safeBottom - bh / 2 - 8)
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut]) {
+            btn.center = CGPoint(x: snapX, y: clampedY)
+        }
+        btn.alpha = 1
+        UserDefaults.standard.set(["x": snapX, "y": clampedY], forKey: "weixing.tts.floating.pos")
+    }
     /// 用 TTS 状态更新悬浮按钮：不在听书状态时不显示「听」
     private func updateFloatingButton() {
         guard let btn = ttsFloatingButton else { return }
@@ -1522,6 +1577,7 @@ final class ReaderViewController: UIViewController {
         guard chapterIndex >= 0, chapterIndex < chapters.count else { return }
         userStoppedTTS = false
         listeningActive = true
+        ReaderViewController.retainedListeningReader = self
         wasPlayingBeforeInterruption = false
         speakingRange = nil
         // 听书时保持屏幕常亮

@@ -131,8 +131,7 @@ final class BookDetailViewController: UIViewController {
         if let latest = LibraryStore.shared.book(withID: currentBook.id) {
             currentBook = latest
         }
-        let reader = ReaderViewController(book: currentBook)
-        navigationController?.pushViewController(reader, animated: true)
+        ReaderViewController.open(book: currentBook, from: navigationController)
     }
 
     @objc private func handleAddToShelf() {
