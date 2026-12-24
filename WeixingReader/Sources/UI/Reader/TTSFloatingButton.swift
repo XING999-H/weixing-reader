@@ -100,6 +100,7 @@ final class TTSFloatingButton: UIView {
         let t = g.translation(in: parent)
         switch g.state {
         case .began:
+            break
         case .changed:
             // 跟随手指移动：直接改 center，并用透明度提示拖拽中
             center = CGPoint(x: center.x + t.x, y: center.y + t.y)
