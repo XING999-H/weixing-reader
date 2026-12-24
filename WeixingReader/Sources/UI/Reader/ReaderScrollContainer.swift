@@ -472,7 +472,10 @@ final class ReaderScrollContainer: UIView {
         }
         guard let lineIndex = hitLine, lineIndex < layout.lines.count else { return }
         let lineRange = CTLineGetStringRange(layout.lines[lineIndex])
-        let range = NSRange(location: lineRange.location, length: lineRange.length)
+        // CTLine 返回显示文本下标（段首含全角空格），转回原文偏移
+        let rawStart = layout.originalOffset(forDisplay: lineRange.location)
+        let rawEnd = layout.originalOffset(forDisplay: lineRange.location + lineRange.length)
+        let range = NSRange(location: rawStart, length: max(0, rawEnd - rawStart))
         onLongPress?(point, range)
     }
 }

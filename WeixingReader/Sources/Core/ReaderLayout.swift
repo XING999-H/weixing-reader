@@ -36,6 +36,10 @@ final class ReaderChapterLayout {
     let attributedText: NSAttributedString
     let pages: [ReaderPageRange]
     let metrics: ReaderPageMetrics
+    /// 显示文本（段首含两个全角空格）到原文边界的映射
+    let displayToOriginal: [Int]
+    /// 原文边界到显示文本边界的映射
+    let originalToDisplay: [Int]
 
     let lines: [CTLine]
     let origins: [CGPoint]
@@ -56,7 +60,9 @@ final class ReaderChapterLayout {
          ascents: [CGFloat],
          descents: [CGFloat],
          leadings: [CGFloat],
-         lineTops: [CGFloat]) {
+         lineTops: [CGFloat],
+         displayToOriginal: [Int],
+         originalToDisplay: [Int]) {
         self.chapterIndex = chapterIndex
         self.chapterTitle = chapterTitle
         self.attributedText = attributedText
@@ -68,6 +74,24 @@ final class ReaderChapterLayout {
         self.descents = descents
         self.leadings = leadings
         self.lineTops = lineTops
+        self.displayToOriginal = displayToOriginal
+        self.originalToDisplay = originalToDisplay
+    }
+
+    func originalOffset(forDisplay index: Int) -> Int {
+        guard !displayToOriginal.isEmpty else { return max(0, index) }
+        return displayToOriginal[max(0, min(index, displayToOriginal.count - 1))]
+    }
+
+    func displayOffset(forOriginal index: Int) -> Int {
+        guard !originalToDisplay.isEmpty else { return max(0, index) }
+        return originalToDisplay[max(0, min(index, originalToDisplay.count - 1))]
+    }
+
+    func displayRange(forOriginal range: NSRange) -> NSRange {
+        let start = displayOffset(forOriginal: range.location)
+        let end = displayOffset(forOriginal: range.location + range.length)
+        return NSRange(location: start, length: max(0, end - start))
     }
 
     func pageIndex(containingCharOffset offset: Int) -> Int {
@@ -83,15 +107,71 @@ final class ReaderChapterLayout {
 
 enum ReaderLayoutBuilder {
 
-    static func makeAttributedText(chapter: Chapter,
-                                   theme: ReaderTheme,
-                                   settings: ReaderSettings) -> NSAttributedString {
-        let text = chapter.text
-        // 参考截图：正文与章节题名分开，默认无衬线字形、首行顶格、段间留白。
+    /// 每个正文段落前插入两个全角空格做首行缩进（从文字层面缩进，避免 justified 对齐吃缩进）。
+    /// 返回显示富文本 + “显示→原文”和“原文→显示”的边界映射，高亮/朗读/书签仍用原文偏移。
+    static func makeDisplayText(chapter: Chapter,
+                                theme: ReaderTheme,
+                                settings: ReaderSettings) -> (attributed: NSAttributedString, displayToOriginal: [Int], originalToDisplay: [Int]) {
+        let raw = chapter.text
+        let nsRaw = raw as NSString
+        let rawLen = nsRaw.length
+        let indentOn = settings.firstLineIndent >= 0.5
+        let fullTitle = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bareTitle = fullTitle.trimmingCharacters(in: CharacterSet(charactersIn: "# ")).replacingOccurrences(of: " ", with: "　")
+        let lines = raw.components(separatedBy: .newlines)
+        // 开头要隐藏的章节题名/空行（原文区间）
+        var hiddenRanges: [NSRange] = []
+        var scan = 0
+        for line in lines {
+            let length = (line as NSString).length
+            if length == 0 { break }
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clean = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+            let isHeading = trimmed.hasPrefix("#") || clean == bareTitle || clean.replacingOccurrences(of: "　", with: " ") == fullTitle
+            if trimmed.isEmpty || isHeading {
+                hiddenRanges.append(NSRange(location: scan, length: min(length + 1, rawLen - scan)))
+                scan += length + 1
+                if isHeading { break }
+            } else { break }
+        }
+        // 构建显示文本与映射（UTF-16 边界）
+        let display = NSMutableString()
+        var displayToOriginal: [Int] = []
+        var originalToDisplay: [Int] = Array(repeating: 0, count: rawLen + 1)
+        var r = 0
+        while r < rawLen {
+            let ch = nsRaw.character(at: r)
+            let atLineStart: Bool = r == 0 ? true : { let prev = nsRaw.character(at: r - 1); return prev == 10 || prev == 13 }()
+            let inHidden = hiddenRanges.contains { r >= $0.location && r < $0.location + $0.length }
+            if atLineStart && indentOn && !inHidden && ch != 10 && ch != 13 {
+                var k = r
+                var nonBlank = false
+                while k < rawLen {
+                    let c = nsRaw.character(at: k)
+                    if c == 10 || c == 13 { break }
+                    if c != 32 && c != 9 && c != 0x3000 { nonBlank = true; break }
+                    k += 1
+                }
+                if nonBlank {
+                    for _ in 0..<2 {
+                        originalToDisplay[r] = display.length
+                        displayToOriginal.append(r)
+                        display.append("　")
+                    }
+                }
+            }
+            originalToDisplay[r] = display.length
+            display.append(nsRaw.substring(with: NSRange(location: r, length: 1)))
+            displayToOriginal.append(r)
+            r += 1
+        }
+        originalToDisplay[rawLen] = display.length
+        displayToOriginal.append(rawLen)
+
         let style = NSMutableParagraphStyle()
         style.lineSpacing = settings.lineSpacing + settings.fontSize * 0.12
         style.paragraphSpacing = settings.paragraphSpacing
-        style.firstLineHeadIndent = settings.fontSize * settings.firstLineIndent
+        style.firstLineHeadIndent = 0
         style.headIndent = 0
         style.alignment = .justified
         style.lineBreakMode = .byWordWrapping
@@ -102,43 +182,32 @@ enum ReaderLayoutBuilder {
             .paragraphStyle: style,
             .kern: settings.fontSize * 0.01
         ]
-        let result = NSMutableAttributedString(string: text, attributes: attributes)
-        // 单独的标题区已经显示章号/章名，下面只把正文首部的标题和空行定为透明、极小行高；保留原字符位置以兼容划线/书签/朗读。
-        let nsText = text as NSString
+        let result = NSMutableAttributedString(string: display as String, attributes: attributes)
         let hiddenStyle = NSMutableParagraphStyle()
         hiddenStyle.minimumLineHeight = 1
         hiddenStyle.maximumLineHeight = 1
         hiddenStyle.lineSpacing = 0
         hiddenStyle.paragraphSpacing = 0
         hiddenStyle.paragraphSpacingBefore = 0
-        hiddenStyle.firstLineHeadIndent = 0
-        hiddenStyle.headIndent = 0
         let hiddenAttrs: [NSAttributedString.Key: Any] = [
             .font: base.withSize(1),
             .foregroundColor: UIColor.clear,
             .paragraphStyle: hiddenStyle,
             .kern: 0
         ]
-        let fullTitle = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let bareTitle = fullTitle.trimmingCharacters(in: CharacterSet(charactersIn: "# ")).replacingOccurrences(of: " ", with: "　")
-        let lines = text.components(separatedBy: .newlines)
-        var scan = 0
-        var hiddenHeaderSeen = false
-        for line in lines {
-            let length = (line as NSString).length
-            if length == 0 { break }
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            let clean = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
-            let isHeading = trimmed.hasPrefix("#") || clean == bareTitle || clean.replacingOccurrences(of: "　", with: " ") == fullTitle
-            if trimmed.isEmpty || isHeading {
-                let range = NSRange(location: scan, length: min(length + 1, result.length - scan))
-                result.setAttributes(hiddenAttrs, range: range)
-                hiddenHeaderSeen = hiddenHeaderSeen || isHeading
-                scan += length + 1
-                if isHeading { break }
-            } else if hiddenHeaderSeen { break } else { break }
+        for hr in hiddenRanges {
+            let dstart = originalToDisplay[hr.location]
+            let dend = originalToDisplay[hr.location + hr.length]
+            let dr = NSRange(location: dstart, length: max(0, dend - dstart))
+            if dr.location + dr.length <= result.length { result.setAttributes(hiddenAttrs, range: dr) }
         }
-        return result
+        return (result, displayToOriginal, originalToDisplay)
+    }
+
+    static func makeAttributedText(chapter: Chapter,
+                                   theme: ReaderTheme,
+                                   settings: ReaderSettings) -> NSAttributedString {
+        return makeDisplayText(chapter: chapter, theme: theme, settings: settings).attributed
     }
 
     static func build(chapter: Chapter,
@@ -150,7 +219,8 @@ enum ReaderLayoutBuilder {
                       bookProgress: Double) -> ReaderChapterLayout? {
         let contentSize = metrics.contentSize
         guard contentSize.width > 20, contentSize.height > 20 else { return nil }
-        let attributed = makeAttributedText(chapter: chapter, theme: theme, settings: settings)
+        let display = makeDisplayText(chapter: chapter, theme: theme, settings: settings)
+        let attributed = display.attributed
         guard attributed.length > 0 else { return nil }
 
         let framesetter = CTFramesetterCreateWithAttributedString(attributed)
@@ -197,8 +267,8 @@ enum ReaderLayoutBuilder {
         func makePage(first: Int, last: Int) -> ReaderPageRange {
             let firstRange = CTLineGetStringRange(lines[first])
             let lastRange = CTLineGetStringRange(lines[last - 1])
-            let start = max(0, firstRange.location)
-            let end = min(attributed.length, lastRange.location + lastRange.length)
+            let start = display.displayToOriginal[max(0, min(firstRange.location, display.displayToOriginal.count - 1))]
+            let end = display.displayToOriginal[max(0, min(lastRange.location + lastRange.length, display.displayToOriginal.count - 1))]
             return ReaderPageRange(firstLine: first,
                                    lastLine: last,
                                    charStart: start,
@@ -231,7 +301,9 @@ enum ReaderLayoutBuilder {
                                    ascents: ascents,
                                    descents: descents,
                                    leadings: leadings,
-                                   lineTops: lineTops)
+                                   lineTops: lineTops,
+                                   displayToOriginal: display.displayToOriginal,
+                                   originalToDisplay: display.originalToDisplay)
     }
 }
 
@@ -355,6 +427,8 @@ final class ReaderPageView: UIView {
             stringIndex = CTLineGetStringRange(line).location
         }
         stringIndex = max(0, min(stringIndex, layout.attributedText.length - 1))
+        // 显示文本（段首两枚全角空格）→ 原文偏移
+        stringIndex = layout.originalOffset(forDisplay: stringIndex)
 
         let nsText = layout.attributedText.string as NSString
         var paragraphStart = stringIndex
@@ -370,7 +444,9 @@ final class ReaderPageView: UIView {
             if ch == 10 { break }
         }
         if paragraphEnd <= paragraphStart { return }
-        let range = NSRange(location: paragraphStart, length: paragraphEnd - paragraphStart)
+        let rawStart = layout.originalOffset(forDisplay: paragraphStart)
+        let rawEnd = layout.originalOffset(forDisplay: paragraphEnd)
+        let range = NSRange(location: rawStart, length: max(0, rawEnd - rawStart))
         onLongPress?(point, range)
     }
 
@@ -468,16 +544,15 @@ final class ReaderPageView: UIView {
 
     private func drawRanges(in layout: ReaderChapterLayout, page: ReaderPageRange, context: CGContext) {
         var ranges: [(NSRange, UIColor)] = []
+        func addRaw(_ raw: NSRange, _ c: UIColor) { ranges.append((layout.displayRange(forOriginal: raw), c)) }
         for highlight in chapterHighlights where highlight.chapterIndex == layout.chapterIndex {
-            ranges.append((NSRange(location: highlight.start,
-                                   length: max(0, highlight.end - highlight.start)),
-                           ReaderPageView.highlightColors[min(highlight.colorIndex, ReaderPageView.highlightColors.count - 1)]))
+            addRaw(NSRange(location: highlight.start, length: max(0, highlight.end - highlight.start)), ReaderPageView.highlightColors[min(highlight.colorIndex, ReaderPageView.highlightColors.count - 1)])
         }
         if let selected = selectedRange {
-            ranges.append((selected, UIColor(hex: 0x5B8FF9, alpha: 0.28)))
+            addRaw(selected, UIColor(hex: 0x5B8FF9, alpha: 0.28))
         }
         if let speaking = speakingRange {
-            ranges.append((speaking, UIColor(hex: 0x07C160, alpha: 0.22)))
+            addRaw(speaking, UIColor(hex: 0x07C160, alpha: 0.22))
         }
         guard !ranges.isEmpty else { return }
 

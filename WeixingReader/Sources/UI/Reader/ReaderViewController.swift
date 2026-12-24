@@ -22,6 +22,7 @@ final class ReaderViewController: UIViewController {
     private let bottomBar = UIView()
     private let backButton = UIButton(type: .system)
     private let bookmarkButton = UIButton(type: .system)
+    private let themeButton = UIButton(type: .system)
     private let titleLabel = UILabel.make(font: Fonts.medium(16), color: Theme.textPrimary, alignment: .center)
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
 
@@ -500,11 +501,16 @@ final class ReaderViewController: UIViewController {
 
         bookmarkButton.setImage(UIImage(systemName: "bookmark"), for: .normal)
         bookmarkButton.tintColor = currentTheme.text
+        themeButton.tintColor = currentTheme.text
         bookmarkButton.addTarget(self, action: #selector(handleBookmark), for: .touchUpInside)
+        themeButton.setImage(UIImage(systemName: "paintpalette.fill"), for: .normal)
+        themeButton.tintColor = currentTheme.text
+        themeButton.addTarget(self, action: #selector(handleThemeTap), for: .touchUpInside)
+        themeButton.accessibilityLabel = "背景与主题"
 
         titleLabel.text = book.title
         titleLabel.textColor = currentTheme.text
-        topBar.addSubviews(backButton, titleLabel, bookmarkButton)
+        topBar.addSubviews(backButton, titleLabel, themeButton, bookmarkButton)
 
         let tools: [(String, String, Selector)] = [
             ("list.bullet", "目录", #selector(handleCatalogTap)),
@@ -543,7 +549,8 @@ final class ReaderViewController: UIViewController {
         }
         topBar.frame = CGRect(x: 0, y: 0, width: width, height: safeTop + 52)
         backButton.frame = CGRect(x: 12, y: safeTop + 10, width: 32, height: 32)
-        titleLabel.frame = CGRect(x: 56, y: safeTop + 12, width: width - 112, height: 24)
+        titleLabel.frame = CGRect(x: 56, y: safeTop + 12, width: width - 152, height: 24)
+        themeButton.frame = CGRect(x: width - 78, y: safeTop + 10, width: 32, height: 32)
         bookmarkButton.frame = CGRect(x: width - 44, y: safeTop + 10, width: 32, height: 32)
         bottomBar.frame = CGRect(x: 0, y: height - safeBottom - 56, width: width, height: safeBottom + 56)
         let toolCount = CGFloat(max(bottomBar.subviews.count, 1))
@@ -575,6 +582,7 @@ final class ReaderViewController: UIViewController {
         titleLabel.textColor = currentTheme.text
         backButton.tintColor = currentTheme.text
         bookmarkButton.tintColor = currentTheme.text
+        themeButton.tintColor = currentTheme.text
         topBar.backgroundColor = currentTheme.barBackground
         bottomBar.backgroundColor = currentTheme.barBackground
         for subview in bottomBar.subviews {
@@ -659,6 +667,31 @@ final class ReaderViewController: UIViewController {
         updateBarsContent()
     }
 
+    // MARK: - 背景 / 主题（白天 / 米黄 / 护眼 / 夜间）
+
+    @objc private func handleThemeTap() {
+        let sheet = UIAlertController(title: "阅读背景", message: nil, preferredStyle: .actionSheet)
+        let themes = Theme.readerThemes
+        for (idx, th) in themes.enumerated() {
+            let action = UIAlertAction(title: th.name, style: .default) { [weak self] _ in
+                guard let self = self else { return }
+                var newSettings = self.settings
+                newSettings.themeIndex = idx
+                self.apply(settings: newSettings)
+                self.updateBarsContent()
+                self.updateFloatingButton()
+                self.showToast("已切换为\(th.name)")
+            }
+            if idx == settings.themeIndex { action.setValue(true, forKey: "checked") }
+            sheet.addAction(action)
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = themeButton
+            pop.sourceRect = themeButton.bounds
+        }
+        present(sheet, animated: true)
+    }
     // MARK: - 长按划线
 
     private func handleLongPress(at point: CGPoint, range: NSRange) {

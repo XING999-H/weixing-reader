@@ -37,25 +37,25 @@ enum Theme {
                     barBackground: UIColor(hex: 0xF8F8FA),
                     isDark: false),
         // 2. 黄色（微信读书「颜色」第 2 个）
-        ReaderTheme(name: "黄色",
+        ReaderTheme(name: "米黄",
                     background: UIColor(hex: 0xF7F0DE),
                     text: UIColor(hex: 0x000000),
                     secondaryText: UIColor(hex: 0xB5AC94),
                     barBackground: UIColor(hex: 0xEFE7D2),
                     isDark: false),
         // 3. 绿色（微信读书「颜色」第 3 个）
-        ReaderTheme(name: "绿色",
-                    background: UIColor(hex: 0xCDEFCE),
-                    text: UIColor(hex: 0x000000),
-                    secondaryText: UIColor(hex: 0x8FAE90),
-                    barBackground: UIColor(hex: 0xBFE4C1),
+        ReaderTheme(name: "护眼",
+                    background: UIColor(hex: 0xC7E8CF),
+                    text: UIColor(hex: 0x1F2A22),
+                    secondaryText: UIColor(hex: 0x7E9A86),
+                    barBackground: UIColor(hex: 0xD3E9D8),
                     isDark: false),
         // 4. 黑色（微信读书「颜色」第 4 个，夜间）
-        ReaderTheme(name: "黑色",
-                    background: UIColor(hex: 0x010101),
-                    text: UIColor(hex: 0x8A8A8A),
-                    secondaryText: UIColor(hex: 0x565656),
-                    barBackground: UIColor(hex: 0x181818),
+        ReaderTheme(name: "夜间",
+                    background: UIColor(hex: 0x111111),
+                    text: UIColor(hex: 0xB8B8B8),
+                    secondaryText: UIColor(hex: 0x6E6E6E),
+                    barBackground: UIColor(hex: 0x1A1A1A),
                     isDark: true)
     ]
 
