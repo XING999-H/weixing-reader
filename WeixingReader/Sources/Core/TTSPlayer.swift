@@ -1,3 +1,4 @@
+        // 预取下一章音频（跨章无缝）将在 startRemote 成功后启动
 import AVFoundation
 
 /// 听书控制器
@@ -82,6 +83,10 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
     private var currentVoiceID: String = ""
     private var currentRate: Float = 1.0
     private var currentText: String = ""
+    /// 下一次成功启动在线引擎后立即预取的下一章文本
+    private var pendingNextChapterText: String?
+    /// 本次朗读开头的章节标题前缀（用于缓存复用时的句子索引偏移）
+    private var activeTitlePrefixForCache: String = ""
     private var currentOffset: Int = 0
 
     /// 当前活跃的播放器（同一时间只应有一个在朗读）
@@ -263,6 +268,7 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         // 每次从章节开头朗读时先播报「章节号 + 章节名」；正文坐标仍按原文偏移。
         let readableTitle = (chapterTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let titlePrefix: String = (rawOffset == 0 && !readableTitle.isEmpty && !isResuming) ? (readableTitle + "。") : ""
+        activeTitlePrefixForCache = titlePrefix
         let offset = rawOffset
         let remaining = titlePrefix + nsText.substring(from: offset)
 
@@ -272,13 +278,15 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         currentOffset = offset
         currentVoiceID = voiceID ?? TTSPlayer.defaultVoiceID
         currentRate = min(3.0, max(0.5, rate * style.rateFactor))
+        // 下一章文本先暂存：等 RemoteTTS.speak 消费旧缓存后再发起新的下一章预取
+        pendingNextChapterText = nextChapterText
         // 应用朗读风格
         RemoteTTS.shared.stylePitchFactor = style.pitchFactor
         RemoteTTS.shared.styleBasePitch = style.basePitch
         let effectiveRate = min(3.0, max(0.5, rate * style.rateFactor))
         AppLog.tts("[TTS] speak voice=\(currentVoiceID) rate=\(effectiveRate) style=\(style.displayName)")
         // 预取下一章音频（跨章无缝）
-        RemoteTTS.shared.prepareNextChapter(nextChapterText, voiceID: currentVoiceID, speed: currentRate)
+        // 延后到 startRemote 成功后预取：先让 RemoteTTS.speak 消费掉旧的下一章缓存
 
         // 只用在线 TTS：不再用缓存的健康检查阻塞开口。
         // 立即发出音频请求；单句失败由 RemoteTTS 在请求级重试（超时短、退避、轮换主/备音色）。
@@ -294,7 +302,9 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
         let started = RemoteTTS.shared.speak(
             text: text,
             voiceID: currentVoiceID,
-            speed: currentRate
+            speed: currentRate,
+            matchText: currentText,
+            leadingTitle: activeTitlePrefixForCache
         ) { [weak self] in
             guard let self = self, self.currentEngine == .remote else { return }
             self.onChapterFinished?()
@@ -303,6 +313,11 @@ final class TTSPlayer: NSObject, @unchecked Sendable {
             setEngine(.remote)
             localPlaying = false
             onStateChanged?(true)
+            if let next = pendingNextChapterText {
+                pendingNextChapterText = nil
+                // 必须在 RemoteTTS.speak 已消费掉“下一章缓存”之后再启动新的下一章预取
+                RemoteTTS.shared.prepareNextChapter(next, voiceID: currentVoiceID, speed: currentRate)
+            }
         }
         return started
     }

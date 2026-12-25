@@ -19,7 +19,7 @@ final class RemoteTTS: NSObject {
     /// 三批缓冲：当前批（正在播）、预备批、预预备批
     /// 每批句子数（约 1 章 = 3 批）
     /// 每批目标字符数（约 1200 字 ≈ 1.8 MB 音频）
-    private let batchCharTarget: Int = 1200
+    private let batchCharTarget: Int = 2000
 
     /// 每个句子属于第几批（按字符数累积）
     private var sentenceBatch: [Int] = []
@@ -45,7 +45,7 @@ final class RemoteTTS: NSObject {
     /// 已预取到的最远句子索引（避免重复扫描）
     private var prefetchedUpTo: Int = -1
     /// 最大并发合成数（避免一次发出几十个请求）
-    private let maxConcurrentRequests: Int = 4
+    private let maxConcurrentRequests: Int = 5
     /// 补货定时器：定期检查三批缓冲是否填满
     private var refillTimer: Timer?
     var requestTimeout: TimeInterval = 12
@@ -192,7 +192,7 @@ final class RemoteTTS: NSObject {
     // MARK: - 朗读
 
     @discardableResult
-    func speak(text: String, voiceID: String, speed: Float, onFinished: @escaping () -> Void) -> Bool {
+    func speak(text: String, voiceID: String, speed: Float, matchText: String? = nil, leadingTitle: String = "", onFinished: @escaping () -> Void) -> Bool {
         stop()
         session += 1
         let mySession = session
@@ -209,9 +209,15 @@ final class RemoteTTS: NSObject {
         sentenceBatch = buildBatchIndex()
         // 导入预取好的下一章音频（跨章无缝）
         if !nextChapterCache.isEmpty, !nextChapterSentences.isEmpty {
-                let matched = (nextChapterText ?? "") == text
+                let matched = (nextChapterText ?? "") == (matchText ?? text)
             if matched {
-                cache = nextChapterCache
+                // 新章开头的章节标题是额外的一句（预取缓存按原文正文切分），复用缓存要整体后移一位
+                if !leadingTitle.isEmpty, sentences.first?.hasPrefix(leadingTitle) == true {
+                    cache.removeAll()
+                    for (k, v) in nextChapterCache { cache[k + 1] = v }
+                } else {
+                    cache = nextChapterCache
+                }
                 retryCount.removeAll()
                 AppLog.tts("[TTS] reused \(cache.count) prefetched audio chunks")
                 // 检查前 3 句是否都在（保证开场无延迟）
@@ -346,8 +352,8 @@ final class RemoteTTS: NSObject {
     /// 后台预取下一章（最多保留 60 句 ≈ 一章开头部分）
     private func prefetchNextChapter(voiceID: String, speed: Float) {
         guard nextChapterPrefetching, !nextChapterSentences.isEmpty else { return }
-        // 只预取下一章前 30 句（约 1-1.5 分钟），减少服务器压力
-        let limit = min(30, nextChapterSentences.count)
+        // 预取下一章前 60 句（约 3-5 分钟），换章更稳
+        let limit = min(60, nextChapterSentences.count)
         var launched = 0
         for i in 0..<limit where nextChapterCache[i] == nil && !nextChapterInflight.contains(i) {
             if launched >= 2 || nextChapterInflight.count >= 2 { break }
@@ -360,7 +366,7 @@ final class RemoteTTS: NSObject {
         guard index >= 0, index < nextChapterSentences.count else { return }
         let mySession = session
         let pitchOffset = expressivePitchEnabled ? dynamicPitch(for: nextChapterSentences[index], index: index) : 0
-        guard let url = makeURL(text: nextChapterSentences[index], voice: voiceID, speed: speed, pitch: pitchOffset) else { return }
+        guard let baseURL = makeURL(text: nextChapterSentences[index], voice: voiceID, speed: speed, pitch: pitchOffset), let url = URL(string: baseURL.absoluteString + "&priority=prefetch") else { return }
         nextChapterInflight.insert(index)
         var request = URLRequest(url: url)
         request.timeoutInterval = requestTimeout
@@ -396,6 +402,9 @@ final class RemoteTTS: NSObject {
         prefetchBatch(cur + 1, from: 0)
         if isBatchMostlyReady(cur + 1) {
             prefetchBatch(cur + 2, from: 0)
+        }
+        if isBatchMostlyReady(cur + 2) {
+            prefetchBatch(cur + 3, from: 0)
         }
     }
 
@@ -474,6 +483,8 @@ final class RemoteTTS: NSObject {
                     DispatchQueue.main.async {
                         guard self.session == mySession else { return }
                         self.playIfReady(index: index)
+                        // 立即补满预取窗口（不等 2s 定时器，减少急用时断粮）
+                        self.prefetchWindow(from: max(0, self.currentIndex))
                     }
                 } else {
                     let tries = (self.retryCount[index] ?? 0) + 1
@@ -708,6 +719,8 @@ extension RemoteTTS: AVAudioPlayerDelegate {
             guard let self = self, self.session == mySession else { return }
             if next < self.sentences.count {
                 self.requestAndPlay(index: next, mySession: mySession)
+                // 每读完一句，立刻把预取窗口向后推进（保持提前 4 批）
+                self.prefetchWindow(from: next)
             } else {
                 self.finishAll()
             }
